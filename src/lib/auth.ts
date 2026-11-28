@@ -20,7 +20,17 @@ export interface CustomerSession {
 const JWT_SECRET = process.env.JWT_SECRET || "hangar5-jwt-secret-prod-CHANGE-ME";
 const CUSTOMER_COOKIE = "hangar5_customer_session";
 
-const JWT_EXPIRY_SECONDS = 86400; // 24 hours
+/* ── Cuánto dura la sesión de una persona del equipo ──────────────────
+   Antes eran 24 horas, mientras la cookie duraba 12. Ahora la cookie dura
+   30 días (ver src/app/api/auth/login/route.ts) y el token debe durar lo
+   mismo: si el token muere antes, el navegador manda la cookie pero el
+   middleware no encuentra rol y rebota al login sin explicar nada.
+
+   Ese era el bug de Maira: entraba un día y al siguiente "la bota el
+   sistema". La cookie seguía viva y el token ya no.
+
+   Los dos números van juntos: si se cambia uno, cambiar el otro. */
+const JWT_EXPIRY_SECONDS = 60 * 60 * 24 * 30; // 30 días
 
 function signJWT(payload: object): string {
   const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");

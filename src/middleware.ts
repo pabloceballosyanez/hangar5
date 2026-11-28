@@ -216,6 +216,9 @@ export function middleware(req: NextRequest) {
     }
     const loginStaff = new URL("/login", req.url);
     loginStaff.searchParams.set("from", pathname);
+    /* Si traía cookie pero ya no vale, se dice. Antes el rebote era mudo y
+       parecía que "el sistema la bota" sin motivo. */
+    if (staffToken) loginStaff.searchParams.set("vencida", "1");
     return NextResponse.redirect(loginStaff);
   }
 
@@ -234,6 +237,8 @@ export function middleware(req: NextRequest) {
 
     const loginSolo = new URL("/login", req.url);
     loginSolo.searchParams.set("from", pathname);
+    /* Traía cookie pero ya no vale: se lo decimos al login. */
+    if (staffToken) loginSolo.searchParams.set("vencida", "1");
     return NextResponse.redirect(loginSolo);
   }
 

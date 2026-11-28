@@ -40,6 +40,15 @@ export default function LoginPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
 
+  /* Si el middleware rebotó porque la sesión venció, se dice. Antes la
+     persona volvía al login sin saber por qué: "la bota el sistema". */
+  const [avisoVencida, setAvisoVencida] = useState(false);
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('vencida') === '1') {
+      setAvisoVencida(true);
+    }
+  }, []);
+
   useEffect(() => {
     fetch('/api/auth/staff')
       .then(r => r.json())
@@ -192,6 +201,14 @@ export default function LoginPage() {
                 />
               ))}
             </div>
+
+            {/* Aviso de sesión vencida: no es un error de la persona,
+                es que pasó el tiempo. Va en ámbar, no en rojo. */}
+            {avisoVencida && !error && (
+              <p className="text-amber-300 text-xs mb-4">
+                Tu sesión venció. Escribe tu PIN otra vez para continuar.
+              </p>
+            )}
 
             {error && (
               <p className="text-red-400 text-xs mb-4">{error}</p>

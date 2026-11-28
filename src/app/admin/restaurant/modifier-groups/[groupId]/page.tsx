@@ -45,6 +45,11 @@ export default function ModifierGroupPage() {
   // Modifier list state
   const [modifiers, setModifiers] = useState<Modifier[]>([]);
 
+  /* Lo que se está escribiendo en el campo de cantidad, por modificador.
+     Se guarda como texto para no perder ceros ni el punto decimal; se
+     convierte a número al salir del campo. */
+  const [cantidadesTexto, setCantidadesTexto] = useState<Record<string, string>>({});
+
   // New modifier inline form
   const [newModName, setNewModName] = useState('');
   const [newModPrice, setNewModPrice] = useState('');
@@ -501,12 +506,25 @@ export default function ModifierGroupPage() {
                           <label className="block text-[10px] text-[var(--color-adp-tinta-2)] mb-0.5">
                             Cantidad <span className="text-[var(--color-adp-tinta-2)]">({ingredients.find(ing => ing.id === mod.inventoryIngredientId)?.unit || '?'})</span>
                           </label>
+                          {/* El campo guarda TEXTO mientras escribes y
+                              convierte al salir del campo. Antes hacía
+                              parseFloat en cada tecla: escribir "0.5"
+                              se volvía 0 al teclear el punto, y escribir
+                              "050" perdía los ceros. Pablo: "intenté
+                              poner un valor que empezaba con 0 y no me
+                              dejaba". */}
                           <input
-                            type="number"
-                            step="0.01"
-                            min="0"
-                            value={mod.inventoryQuantity || ''}
-                            onChange={(e) => updateModifierField(mod.id, 'inventoryQuantity', parseFloat(e.target.value) || 0)}
+                            type="text"
+                            inputMode="decimal"
+                            value={cantidadesTexto[mod.id] ?? (mod.inventoryQuantity ?? '')}
+                            onChange={(e) => setCantidadesTexto(prev => ({ ...prev, [mod.id]: e.target.value }))}
+                            onBlur={(e) => {
+                              const crudo = e.target.value.trim();
+                              const n = crudo === '' ? 0 : parseFloat(crudo);
+                              const valor = Number.isFinite(n) ? n : 0;
+                              setCantidadesTexto(prev => ({ ...prev, [mod.id]: String(valor) }));
+                              updateModifierField(mod.id, 'inventoryQuantity', valor);
+                            }}
                             className="w-full px-2 py-1.5 border border-[var(--color-adp-borde-2)] rounded text-xs focus:ring-1 focus:ring-[var(--color-adp-pino)]/40 outline-none"
                           />
                         </div>

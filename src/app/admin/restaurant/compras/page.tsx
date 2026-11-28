@@ -178,12 +178,43 @@ export default function ComprasPage() {
         reader.readAsDataURL(file);
       });
 
-      const r = await fetch('/api/admin/restaurant/inventory/scan-receipt', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ imageBase64: base64 }),
-      });
-      const d = await r.json();
+      /* ── Esperar tiene límite ──────────────────────────────────────
+         El modelo tarda entre 8 y 60 segundos según la foto. Antes el
+         fetch no tenía timeout: si Render cortaba la conexión, la pantalla
+         se quedaba en "leyendo ticket" para siempre. Pablo: "se quedó en
+         leyendo ticket y luego no hizo nada".
+
+         Ahora hay 90 s de margen y, si se corta, se dice qué pasó en vez
+         de quedarse mudo. */
+      const corte = new AbortController();
+      const alarma = setTimeout(() => corte.abort(), 90_000);
+      let r: Response;
+      try {
+        r = await fetch('/api/admin/restaurant/inventory/scan-receipt', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ imageBase64: base64 }),
+          signal: corte.signal,
+        });
+      } catch (e) {
+        if ((e as Error).name === 'AbortError') {
+          throw new Error(
+            'La lectura tardó más de 90 segundos. Intenta con una foto más chica o con mejor luz.'
+          );
+        }
+        throw new Error('No se pudo conectar. Revisa tu internet e intenta de nuevo.');
+      } finally {
+        clearTimeout(alarma);
+      }
+
+      let d: { items?: Array<{ name: string; quantity: number; price: number; matchedIngredientId: string | null; matchedIngredientName: string | null }>; error?: string };
+      try {
+        d = await r.json();
+      } catch {
+        throw new Error(
+          `El servidor cortó la lectura (HTTP ${r.status}). Suele pasar con fotos muy grandes: intenta de nuevo.`
+        );
+      }
       if (!r.ok) throw new Error(d.error || 'No se pudo leer la foto');
 
       const items: Array<{
