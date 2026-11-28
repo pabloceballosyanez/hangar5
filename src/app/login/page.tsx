@@ -86,7 +86,34 @@ export default function LoginPage() {
           return;
         }
         const destino = new URLSearchParams(window.location.search).get('from');
-        router.push(destino?.startsWith('/') ? destino : inicioDe(role));
+        const adonde = destino?.startsWith('/') ? destino : inicioDe(role);
+
+        /* ── Confirmar que la sesión quedó guardada ────────────────────
+           El PIN puede ser correcto y aun así el navegador rechazar la
+           cookie (reloj del teléfono desfasado, cookies bloqueadas, modo
+           privado). En ese caso la persona entra y el sistema la rebota
+           al login sin explicar nada.
+
+           Antes de navegar se pregunta al servidor quién soy. Si no hay
+           sesión, no se navega: se avisa aquí mismo, con la causa. */
+        try {
+          const quien = await fetch('/api/auth/login', { cache: 'no-store' });
+          const yo = quien.ok ? await quien.json() : null;
+          if (!yo || !yo.staff) {
+            setError(
+              'Tu PIN es correcto, pero el navegador no guardó la sesión. ' +
+              'Revisa que el teléfono tenga la fecha y hora en automático, ' +
+              'y que no estés en modo privado. Después vuelve a intentar.'
+            );
+            setPin('');
+            return;
+          }
+        } catch {
+          /* Si la comprobación falla por red, se navega igual: no vale
+             la pena bloquear a alguien por un hipo de conexión. */
+        }
+
+        router.push(adonde);
       } else {
         const data = await res.json();
         setError(data.error || 'PIN incorrecto');

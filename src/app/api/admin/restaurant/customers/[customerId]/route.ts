@@ -24,7 +24,34 @@ export async function GET(_req: NextRequest, { params }: Params) {
           orderBy: { openedAt: "desc" },
           take: 20,
           include: {
-            orders: { select: { total: true, status: true } },
+            /* ── El detalle de lo consumido ────────────────────────────
+               Antes solo se mandaba { total, status }, así que la ficha
+               del cliente mostraba el adeudo pero no qué se comió. Pablo:
+               "hoy solo se ve el adeudo pero la gente pide el detalle".
+
+               Ahora cada orden trae sus renglones con platillo, cantidad
+               y precio, más los modificadores elegidos. Es lo que se le
+               enseña al cliente cuando pregunta qué consumió. */
+            orders: {
+              select: {
+                id: true,
+                total: true,
+                status: true,
+                createdAt: true,
+                orderItems: {
+                  select: {
+                    quantity: true,
+                    unitPrice: true,
+                    menuItem: { select: { name: true } },
+                    variant: { select: { name: true } },
+                    modifiers: {
+                      select: { modifier: { select: { name: true } } },
+                    },
+                  },
+                },
+              },
+              orderBy: { createdAt: "asc" },
+            },
             /* El id y las fechas se mandan para poder distinguir dos pagos
                del mismo monto: sin eso, el historial del cliente no deja
                ver cuándo se cobró cada uno ni permite limpiar un duplicado. */
@@ -60,7 +87,20 @@ export async function GET(_req: NextRequest, { params }: Params) {
       bookings: customer.bookings.map(b => ({ ...b, totalPrice: b.totalPrice / 100 })),
       sessions: customer.sessions.map(s => ({
         ...s,
-        orders: s.orders.map(o => ({ ...o, total: o.total / 100 })),
+        orders: s.orders.map(o => ({
+          ...o,
+          total: o.total / 100,
+          /* Los renglones también vienen en centavos: sin dividir, un
+             platillo de $180 se vería como $18,000 en el detalle. */
+          orderItems: o.orderItems.map(it => ({
+            ...it,
+            /* OrderItem no guarda total: se calcula con cantidad × precio
+               unitario, que es lo que se cobró al vender. */
+            unitPrice: it.unitPrice / 100,
+            total: (it.quantity * it.unitPrice) / 100,
+            modificadores: it.modifiers.map(m => m.modifier.name),
+          })),
+        })),
         payments: s.payments.map(p => ({ ...p, amount: p.amount / 100 })),
       })),
     };

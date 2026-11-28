@@ -19,7 +19,20 @@ interface Session {
   status: string;
   openedAt: string;
   closedAt: string | null;
-  orders: { total: number; status: string }[];
+  /* Cada orden trae sus renglones: es el detalle que el cliente pide
+     cuando pregunta qué consumió, no solo el total. */
+  orders: {
+    total: number;
+    status: string;
+    orderItems?: Array<{
+      quantity: number;
+      unitPrice: number;
+      total: number;
+      menuItem: { name: string } | null;
+      variant: { name: string } | null;
+      modificadores: string[];
+    }>;
+  }[];
   payments: { amount: number; method: string }[];
 }
 
@@ -95,6 +108,9 @@ export default function CustomerDetailPage() {
   /* Quitar un servicio pide PIN de supervisor: igual que cancelar una
      orden o ajustar inventario, porque es dinero de una cuenta abierta. */
   const [quitarServicioId, setQuitarServicioId] = useState<string | null>(null);
+  /* Qué sesión tiene el detalle de consumo abierto. Solo una a la vez:
+     son cuentas para enseñar al cliente, no para comparar. */
+  const [detalleAbierto, setDetalleAbierto] = useState<string | null>(null);
   const [quitarPin, setQuitarPin] = useState('');
   const [paySuccess, setPaySuccess] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -743,54 +759,106 @@ export default function CustomerDetailPage() {
                 {[...openSessions, ...closedSessions].slice(0, 15).map(s => {
                   const ordersTotal = s.orders.reduce((sum, o) => sum + o.total, 0);
                   const paidTotal = s.payments.reduce((sum, p) => sum + p.amount, 0);
+                  const abierto = detalleAbierto === s.id;
                   return (
-                    <div key={s.id} className="flex justify-between items-center py-2 border-b border-[var(--color-adp-borde)] last:border-0">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <p className="text-sm font-medium text-[var(--color-adp-tinta)]">{s.label}</p>
-                          <span className={`text-xs px-1.5 py-0.5 rounded-full font-medium ${s.status === 'OPEN' ? 'bg-[var(--color-adp-info)] text-white' : 'bg-[var(--color-adp-papel-3)] text-[var(--color-adp-tinta-2)]'}`}>
-                            {s.status === 'OPEN' ? 'Abierta' : 'Cerrada'}
-                          </span>
+                    <div key={s.id} className="border-b border-[var(--color-adp-borde)] last:border-0 py-2">
+                      <div className="flex justify-between items-center">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <p className="text-sm font-medium text-[var(--color-adp-tinta)]">{s.label}</p>
+                            <span className={`text-xs px-1.5 py-0.5 rounded-full font-medium ${s.status === 'OPEN' ? 'bg-[var(--color-adp-info)] text-white' : 'bg-[var(--color-adp-papel-3)] text-[var(--color-adp-tinta-2)]'}`}>
+                              {s.status === 'OPEN' ? 'Abierta' : 'Cerrada'}
+                            </span>
+                          </div>
+                          <p className="text-xs text-[var(--color-adp-tinta-2)]">
+                            {new Date(s.openedAt).toLocaleDateString('es-MX')} · {s.orders.length} órdenes · {formatPrice(ordersTotal)}
+                          </p>
                         </div>
-                        <p className="text-xs text-[var(--color-adp-tinta-2)]">
-                          {new Date(s.openedAt).toLocaleDateString('es-MX')} · {s.orders.length} órdenes · {formatPrice(ordersTotal)}
-                        </p>
-                      </div>
-                      <div className="text-right">
-                        {/* Cómo se cubrió la cuenta. Si fue a su línea de
-                            crédito NO es "pagado": es deuda que quedó
-                            anotada. Pablo: "si pagaron una cuenta con su
-                            línea de crédito, lo lógico es que dijera que se
-                            pagó contra su línea de crédito". */}
-                        {(() => {
-                          if (paidTotal <= 0) return null;
-                          const aCuenta = s.payments
-                            .filter(p => p.method === 'ON_ACCOUNT')
-                            .reduce((sum, p) => sum + p.amount, 0);
-                          const enEfectivo = paidTotal - aCuenta;
-
-                          if (enEfectivo <= 0) {
+                        <div className="text-right">
+                          {(() => {
+                            if (paidTotal <= 0) return null;
+                            const aCuenta = s.payments
+                              .filter(p => p.method === 'ON_ACCOUNT')
+                              .reduce((sum, p) => sum + p.amount, 0);
+                            const enEfectivo = paidTotal - aCuenta;
+                            if (enEfectivo <= 0) {
+                              return (
+                                <span className="text-xs font-medium text-[var(--color-adp-atencion)]">
+                                  A su línea de crédito {formatPrice(aCuenta)}
+                                </span>
+                              );
+                            }
                             return (
-                              <span className="text-xs font-medium text-[var(--color-adp-atencion)]">
-                                A su línea de crédito {formatPrice(aCuenta)}
+                              <span className="text-xs font-medium text-[var(--color-adp-pino)]">
+                                Pagado {formatPrice(enEfectivo)}
+                                {aCuenta > 0 && (
+                                  <span className="text-[var(--color-adp-atencion)]">
+                                    {' '}· {formatPrice(aCuenta)} a cuenta
+                                  </span>
+                                )}
                               </span>
                             );
-                          }
-                          return (
-                            <span className="text-xs font-medium text-[var(--color-adp-pino)]">
-                              Pagado {formatPrice(enEfectivo)}
-                              {aCuenta > 0 && (
-                                <span className="text-[var(--color-adp-atencion)]">
-                                  {' '}· {formatPrice(aCuenta)} a cuenta
-                                </span>
-                              )}
-                            </span>
-                          );
-                        })()}
-                        {s.closedAt && (
-                          <p className="text-xs text-[var(--color-adp-tinta-2)]">{new Date(s.closedAt).toLocaleDateString('es-MX')}</p>
-                        )}
+                          })()}
+                          {s.closedAt && (
+                            <p className="text-xs text-[var(--color-adp-tinta-2)]">{new Date(s.closedAt).toLocaleDateString('es-MX')}</p>
+                          )}
+                        </div>
                       </div>
+
+                      {/* ── Detalle de lo consumido ──────────────────────
+                          Pablo: "hoy solo se ve el adeudo pero la gente pide
+                          el detalle". Aquí está, platillo por platillo con
+                          sus opciones. Es lo que se le enseña al cliente. */}
+                      {abierto && (
+                        <div className="mt-2">
+                          {(() => {
+                            const todos = s.orders.flatMap(o => o.orderItems ?? []);
+                            if (todos.length === 0) {
+                              return (
+                                <p className="text-xs text-[var(--color-adp-tinta-2)] italic">
+                                  Esta cuenta no tiene renglones registrados.
+                                </p>
+                              );
+                            }
+                            return (
+                              <div className="bg-[var(--color-adp-papel-3)] rounded-lg p-3 space-y-1">
+                                {todos.map((it, idx) => (
+                                  <div key={idx} className="flex justify-between gap-3 text-xs">
+                                    <span className="text-[var(--color-adp-tinta)]">
+                                      {it.quantity > 1 && (
+                                        <span className="font-semibold">{it.quantity} × </span>
+                                      )}
+                                      {it.menuItem?.name ?? "Platillo"}
+                                      {it.variant && (
+                                        <span className="text-[var(--color-adp-tinta-2)]"> · {it.variant.name}</span>
+                                      )}
+                                      {it.modificadores.length > 0 && (
+                                        <span className="block text-[10px] text-[var(--color-adp-tinta-2)] pl-3">
+                                          {it.modificadores.join(" · ")}
+                                        </span>
+                                      )}
+                                    </span>
+                                    <span className="font-medium text-[var(--color-adp-tinta)] whitespace-nowrap">
+                                      {formatPrice(it.total)}
+                                    </span>
+                                  </div>
+                                ))}
+                                <div className="flex justify-between pt-2 mt-1 border-t border-[var(--color-adp-borde-2)] text-xs font-bold text-[var(--color-adp-tinta)]">
+                                  <span>Total consumido</span>
+                                  <span>{formatPrice(todos.reduce((sum, it) => sum + it.total, 0))}</span>
+                                </div>
+                              </div>
+                            );
+                          })()}
+                        </div>
+                      )}
+
+                      <button
+                        onClick={() => setDetalleAbierto(abierto ? null : s.id)}
+                        className="text-[11px] text-[var(--color-adp-pino)] hover:underline mt-1"
+                      >
+                        {abierto ? "Ocultar detalle" : "Ver detalle de consumo"}
+                      </button>
                     </div>
                   );
                 })}

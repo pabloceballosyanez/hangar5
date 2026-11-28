@@ -105,7 +105,17 @@ export async function POST(req: NextRequest) {
       secure: true,
       sameSite: "lax",
       path: "/",
-      maxAge: 60 * 60 * 12, // 12 horas
+      /* ── 30 días, no 12 horas ────────────────────────────────────────
+         Con 12 horas, quien entraba a las 9 AM quedaba fuera a las 9 PM
+         en medio del turno. Pablo: "Maira aún no se puede conectar; la
+         bota del sistema". Además, si el reloj del teléfono va atrasado,
+         una cookie corta nace vencida y el navegador la tira: el login
+         responde bien pero al entrar no hay sesión y rebota al login.
+
+         30 días cubre un turno largo, un fin de semana y una semana de
+         vacaciones sin que nadie tenga que volver a teclear el PIN. El
+         token se sigue validando igual en cada petición. */
+      maxAge: 60 * 60 * 24 * 30,
     });
 
     return response;
