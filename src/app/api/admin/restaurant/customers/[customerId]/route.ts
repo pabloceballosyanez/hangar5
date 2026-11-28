@@ -44,8 +44,16 @@ export async function GET(_req: NextRequest, { params }: Params) {
                     unitPrice: true,
                     menuItem: { select: { name: true } },
                     variant: { select: { name: true } },
+                    /* priceDelta va en el renglón, no en el modificador:
+                       se congela con lo que se cobró ese día. Es lo que
+                       faltaba para que el renglón sumara lo mismo que la
+                       orden (un "Extra huevo" de $20 se cobraba pero el
+                       renglón seguía diciendo solo el precio base). */
                     modifiers: {
-                      select: { modifier: { select: { name: true } } },
+                      select: {
+                        priceDelta: true,
+                        modifier: { select: { name: true } },
+                      },
                     },
                   },
                 },

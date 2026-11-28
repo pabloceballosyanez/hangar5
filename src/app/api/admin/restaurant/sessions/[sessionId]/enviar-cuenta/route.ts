@@ -40,7 +40,9 @@ export async function POST(
                 unitPrice: true,
                 menuItem: { select: { name: true } },
                 variant: { select: { name: true } },
-                modifiers: { select: { modifier: { select: { name: true } } } },
+                modifiers: {
+                  select: { priceDelta: true, modifier: { select: { name: true } } },
+                },
               },
             },
           },
@@ -55,14 +57,21 @@ export async function POST(
 
     /* Los renglones vienen en centavos; la plantilla trabaja en pesos. */
     const renglones: RenglonCuenta[] = sesion.orders.flatMap((o) =>
-      o.orderItems.map((it) => ({
-        cantidad: it.quantity,
-        nombre: it.menuItem?.name ?? "Platillo",
-        variante: it.variant?.name ?? null,
-        modificadores: it.modifiers.map((m) => m.modifier.name),
-        precioUnitario: it.unitPrice / 100,
-        total: (it.quantity * it.unitPrice) / 100,
-      }))
+      o.orderItems.map((it) => {
+        /* El precio del renglón incluye sus extras. Sin esto el correo
+           también salía $20 corto: se imprimía el precio base y el
+           cliente veía un total que no cuadraba con sus platillos. */
+        const extras = it.modifiers.reduce((s, m) => s + (m.priceDelta || 0), 0);
+        const unitarioConExtras = it.unitPrice + extras;
+        return {
+          cantidad: it.quantity,
+          nombre: it.menuItem?.name ?? "Platillo",
+          variante: it.variant?.name ?? null,
+          modificadores: it.modifiers.map((m) => m.modifier.name),
+          precioUnitario: unitarioConExtras / 100,
+          total: (it.quantity * unitarioConExtras) / 100,
+        };
+      })
     );
 
     const total = renglones.reduce((s, r) => s + r.total, 0);
