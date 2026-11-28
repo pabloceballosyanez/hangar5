@@ -100,14 +100,22 @@ export async function GET(_req: NextRequest, { params }: Params) {
           total: o.total / 100,
           /* Los renglones también vienen en centavos: sin dividir, un
              platillo de $180 se vería como $18,000 en el detalle. */
-          orderItems: o.orderItems.map(it => ({
-            ...it,
-            /* OrderItem no guarda total: se calcula con cantidad × precio
-               unitario, que es lo que se cobró al vender. */
-            unitPrice: it.unitPrice / 100,
-            total: (it.quantity * it.unitPrice) / 100,
-            modificadores: it.modifiers.map(m => m.modifier.name),
-          })),
+          orderItems: o.orderItems.map(it => {
+            /* El precio real del renglón es el base MÁS sus extras.
+               OrderItem.unitPrice guarda solo el base; los modificadores
+               viven aparte con su priceDelta congelado al vender. Sin
+               sumarlos, el detalle quedaba $20 corto en una orden de
+               $120: se cobraba el "Extra huevo" y el renglón no lo
+               mostraba, así que el resumen no cuadraba con el saldo. */
+            const extras = it.modifiers.reduce((s, m) => s + (m.priceDelta || 0), 0);
+            const unitarioConExtras = it.unitPrice + extras;
+            return {
+              ...it,
+              unitPrice: unitarioConExtras / 100,
+              total: (it.quantity * unitarioConExtras) / 100,
+              modificadores: it.modifiers.map(m => m.modifier.name),
+            };
+          }),
         })),
         payments: s.payments.map(p => ({ ...p, amount: p.amount / 100 })),
       })),
