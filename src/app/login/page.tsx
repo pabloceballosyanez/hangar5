@@ -41,7 +41,7 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    fetch('/api/admin/restaurant/staff')
+    fetch('/api/auth/staff')
       .then(r => r.json())
       .then(data => {
         setStaff((Array.isArray(data) ? data : []).filter((s: Staff) => s.role !== 'SUPER_ADMIN' || true));
