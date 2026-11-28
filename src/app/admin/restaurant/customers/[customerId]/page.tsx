@@ -1,5 +1,6 @@
 'use client';
 
+import { fechaMx, horaMx, diaClaveMx, diaLargoMx, fechaLargaMx } from "@/lib/fechas-mx";
 import { useState, useEffect } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import Link from 'next/link';
@@ -24,6 +25,9 @@ interface Session {
   orders: {
     total: number;
     status: string;
+    /* La fecha de la orden: es la que se muestra en el resumen del
+       consumo, agrupado por día de la estadía. */
+    createdAt: string;
     orderItems?: Array<{
       quantity: number;
       unitPrice: number;
@@ -72,7 +76,7 @@ function formatPrice(pesos: number) {
 function aPesos(pesos: number) {
   return pesos.toFixed(2);
 }
-function fmtTime(iso: string) { return new Date(iso).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' }); }
+function fmtTime(iso: string) { return horaMx(iso); }
 
 const typeLabels: Record<string, string> = { CHARGE: 'Cargo', PAYMENT: 'Pago', REFUND: 'Reembolso', ADJUSTMENT: 'Ajuste' };
 const methodLabels: Record<string, string> = { CASH: '💵 Efectivo', CARD: '💳 Tarjeta', TRANSFER: '🏦 Transferencia', MP: '📱 Mercado Pago' };
@@ -111,6 +115,10 @@ export default function CustomerDetailPage() {
   /* Qué sesión tiene el detalle de consumo abierto. Solo una a la vez:
      son cuentas para enseñar al cliente, no para comparar. */
   const [detalleAbierto, setDetalleAbierto] = useState<string | null>(null);
+  /* Resumen de todo el consumo, no por sesión suelta. Pablo: "estar viendo
+     por orden independiente es un poco tedioso en una estadía de varios
+     días". Aquí se juntan todos los renglones de todas las sesiones. */
+  const [resumenAbierto, setResumenAbierto] = useState(false);
   /* Envío de la cuenta por correo. A discreción: solo sale si alguien
      toca el botón. El aviso dice a qué correo fue o qué falló. */
   const [enviandoCuenta, setEnviandoCuenta] = useState<string | null>(null);
@@ -333,6 +341,33 @@ export default function CustomerDetailPage() {
 
   const openSessions = customer.sessions.filter(s => s.status === 'OPEN');
   const closedSessions = customer.sessions.filter(s => s.status !== 'OPEN');
+
+  /* ── Todo lo consumido, en una sola lista ─────────────────────────
+     Cada renglón lleva su fecha y hora reales en hora de México, ya
+     agrupable por día. Se aplanan TODAS las sesiones (abiertas y
+     cerradas) porque el adeudo es de la estadía completa. */
+  const resumenConsumos = (customer?.sessions ?? [])
+    .flatMap(s =>
+      (s.orders ?? []).flatMap(o =>
+        (o.orderItems ?? []).map(it => ({
+          fecha: o.createdAt,
+          dia: diaClaveMx(o.createdAt),
+          hora: horaMx(o.createdAt),
+          cantidad: it.quantity,
+          nombre: it.menuItem?.name ?? "Platillo",
+          variante: it.variant?.name ?? null,
+          modificadores: it.modificadores ?? [],
+          total: it.total,
+          sesion: s.label,
+        }))
+      )
+    )
+    .sort((a, b) => new Date(a.fecha).getTime() - new Date(b.fecha).getTime());
+
+  /* Días únicos, en el mismo orden cronológico que los consumos. */
+  const diasResumen = [...new Set(resumenConsumos.map(c => c.dia))];
+
+  const totalResumen = resumenConsumos.reduce((s, c) => s + c.total, 0);
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
@@ -686,7 +721,7 @@ export default function CustomerDetailPage() {
                 <div>
                   <p className="font-medium text-[var(--color-adp-tinta)] text-sm">{b.item?.name || 'Reserva'}</p>
                   <p className="text-xs text-[var(--color-adp-tinta-2)]">
-                    {new Date(b.startDate).toLocaleDateString('es-MX')} → {new Date(b.endDate).toLocaleDateString('es-MX')} · {b.guests} {b.guests === 1 ? 'persona' : 'personas'}
+                    {fechaMx(b.startDate)} → {fechaMx(b.endDate)} · {b.guests} {b.guests === 1 ? 'persona' : 'personas'}
                   </p>
                 </div>
                 <div className="text-right">
@@ -774,7 +809,7 @@ export default function CustomerDetailPage() {
                       <span className={`text-sm font-medium ${e.amount > 0 ? 'text-[var(--color-adp-urgente)]' : 'text-[var(--color-adp-pino)]'}`}>
                         {e.amount > 0 ? `+${formatPrice(e.amount)}` : formatPrice(e.amount)}
                       </span>
-                      <p className="text-xs text-[var(--color-adp-tinta-2)]">{new Date(e.createdAt).toLocaleDateString('es-MX')}</p>
+                      <p className="text-xs text-[var(--color-adp-tinta-2)]">{fechaMx(e.createdAt)}</p>
                     </div>
                   </div>
                 ))}
@@ -785,6 +820,88 @@ export default function CustomerDetailPage() {
           {/* Sessions history */}
           <div className="bg-white rounded-xl shadow-sm border border-[var(--color-adp-borde)] p-5">
             <h2 className="text-lg font-semibold text-[var(--color-adp-tinta)] mb-3">Historial de sesiones</h2>
+
+            {/* ── Resumen del adeudo completo ──────────────────────────────
+                Pablo: "lo que necesito es un resumen de todo el adeudo con
+                fecha de cada consumo. estar viendo por orden independiente
+                es un poco tedioso en una estadía de varios días".
+
+                Todos los consumos de todas las sesiones, agrupados por día
+                y en orden cronológico. Se ve la estadía de un tirón. */}
+            {resumenConsumos.length > 0 && (
+              <div className="mb-5 bg-[var(--color-adp-papel-2)] rounded-xl border border-[var(--color-adp-borde)] overflow-hidden">
+                <button
+                  onClick={() => setResumenAbierto(!resumenAbierto)}
+                  className="w-full flex items-center justify-between px-5 py-3 hover:bg-[var(--color-adp-papel-3)] transition-colors"
+                >
+                  <div className="text-left">
+                    <p className="text-sm font-semibold text-[var(--color-adp-tinta)]">
+                      Resumen de todo el consumo
+                    </p>
+                    <p className="text-xs text-[var(--color-adp-tinta-2)] mt-0.5">
+                      {resumenConsumos.length} consumos · {diasResumen.length} {diasResumen.length === 1 ? "día" : "días"} · {formatPrice(totalResumen)}
+                    </p>
+                  </div>
+                  <span className="text-xs font-medium text-[var(--color-adp-pino)]">
+                    {resumenAbierto ? "Ocultar" : "Ver resumen"}
+                  </span>
+                </button>
+
+                {resumenAbierto && (
+                  <div className="px-5 pb-4 space-y-4">
+                    {diasResumen.map(dia => {
+                      const delDia = resumenConsumos.filter(c => c.dia === dia);
+                      const totalDia = delDia.reduce((s, c) => s + c.total, 0);
+                      return (
+                        <div key={dia}>
+                          <div className="flex justify-between items-baseline border-b border-[var(--color-adp-borde-2)] pb-1 mb-1.5">
+                            <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--color-adp-tinta-2)]">
+                              {diaLargoMx(dia)}
+                            </p>
+                            <p className="text-[11px] font-bold text-[var(--color-adp-tinta)]">
+                              {formatPrice(totalDia)}
+                            </p>
+                          </div>
+                          <div className="space-y-1">
+                            {delDia.map((c, i) => (
+                              <div key={i} className="flex justify-between gap-3 text-xs">
+                                <span className="text-[var(--color-adp-tinta)]">
+                                  <span className="text-[var(--color-adp-tinta-2)] tabular-nums mr-1.5">
+                                    {c.hora}
+                                  </span>
+                                  {c.cantidad > 1 && <span className="font-semibold">{c.cantidad} × </span>}
+                                  {c.nombre}
+                                  {c.variante && (
+                                    <span className="text-[var(--color-adp-tinta-2)]"> · {c.variante}</span>
+                                  )}
+                                  {c.modificadores.length > 0 && (
+                                    <span className="block text-[10px] text-[var(--color-adp-tinta-2)] pl-11">
+                                      {c.modificadores.join(" · ")}
+                                    </span>
+                                  )}
+                                  {c.sesion && (
+                                    <span className="block text-[10px] text-[var(--color-adp-tinta-2)] pl-11">
+                                      {c.sesion}
+                                    </span>
+                                  )}
+                                </span>
+                                <span className="font-medium text-[var(--color-adp-tinta)] whitespace-nowrap">
+                                  {formatPrice(c.total)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                    <div className="flex justify-between pt-3 border-t-2 border-[var(--color-adp-tinta-2)] text-sm font-bold text-[var(--color-adp-tinta)]">
+                      <span>Total consumido</span>
+                      <span>{formatPrice(totalResumen)}</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
             {closedSessions.length === 0 && openSessions.length === 0 ? (
               <p className="text-[var(--color-adp-tinta-2)] text-sm">Sin sesiones</p>
             ) : (
@@ -804,7 +921,7 @@ export default function CustomerDetailPage() {
                             </span>
                           </div>
                           <p className="text-xs text-[var(--color-adp-tinta-2)]">
-                            {new Date(s.openedAt).toLocaleDateString('es-MX')} · {s.orders.length} órdenes · {formatPrice(ordersTotal)}
+                            {fechaMx(s.openedAt, { conHora: true })} · {s.orders.length} órdenes · {formatPrice(ordersTotal)}
                           </p>
                         </div>
                         <div className="text-right">
@@ -833,7 +950,7 @@ export default function CustomerDetailPage() {
                             );
                           })()}
                           {s.closedAt && (
-                            <p className="text-xs text-[var(--color-adp-tinta-2)]">{new Date(s.closedAt).toLocaleDateString('es-MX')}</p>
+                            <p className="text-xs text-[var(--color-adp-tinta-2)]">Cerrada {fechaMx(s.closedAt, { conHora: true })}</p>
                           )}
                         </div>
                       </div>
