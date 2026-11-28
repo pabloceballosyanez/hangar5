@@ -111,6 +111,10 @@ export default function CustomerDetailPage() {
   /* Qué sesión tiene el detalle de consumo abierto. Solo una a la vez:
      son cuentas para enseñar al cliente, no para comparar. */
   const [detalleAbierto, setDetalleAbierto] = useState<string | null>(null);
+  /* Envío de la cuenta por correo. A discreción: solo sale si alguien
+     toca el botón. El aviso dice a qué correo fue o qué falló. */
+  const [enviandoCuenta, setEnviandoCuenta] = useState<string | null>(null);
+  const [avisoEnvio, setAvisoEnvio] = useState<{ sesion: string; ok: boolean; mensaje: string } | null>(null);
   const [quitarPin, setQuitarPin] = useState('');
   const [paySuccess, setPaySuccess] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -121,6 +125,35 @@ export default function CustomerDetailPage() {
   const [editEmail, setEditEmail] = useState('');
   const [editNotes, setEditNotes] = useState('');
   const [editCreditLimit, setEditCreditLimit] = useState('');
+
+  /* Manda la cuenta al correo del cliente. Si el cliente no tiene correo,
+     se le pregunta al usuario por uno antes de intentar. */
+  const enviarCuenta = async (sessionId: string, label: string) => {
+    let para: string | null = null;
+    if (!customer?.email) {
+      para = window.prompt(`Esta cuenta no tiene correo registrado.\n¿A qué correo mando el detalle de "${label}"?`);
+      if (!para) return;
+    }
+    setEnviandoCuenta(sessionId);
+    setAvisoEnvio(null);
+    try {
+      const res = await fetch(`/api/admin/restaurant/sessions/${sessionId}/enviar-cuenta`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(para ? { para } : {}),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setAvisoEnvio({ sesion: sessionId, ok: true, mensaje: `Enviado a ${data.enviadoA}` });
+      } else {
+        setAvisoEnvio({ sesion: sessionId, ok: false, mensaje: data.error || "No se pudo enviar" });
+      }
+    } catch {
+      setAvisoEnvio({ sesion: sessionId, ok: false, mensaje: "Error de conexión" });
+    } finally {
+      setEnviandoCuenta(null);
+    }
+  };
 
   const loadCustomer = async () => {
     const res = await fetch(`/api/admin/restaurant/customers/${customerId}`);
@@ -859,6 +892,27 @@ export default function CustomerDetailPage() {
                       >
                         {abierto ? "Ocultar detalle" : "Ver detalle de consumo"}
                       </button>
+
+                      {/* Enviar la cuenta por correo, a discreción. Va al
+                          correo del cliente con el detalle completo. */}
+                      <button
+                        onClick={() => enviarCuenta(s.id, s.label)}
+                        disabled={enviandoCuenta === s.id}
+                        className="text-[11px] text-[var(--color-adp-pino)] hover:underline mt-1 ml-3 disabled:opacity-50"
+                      >
+                        {enviandoCuenta === s.id ? "Enviando…" : "Enviar al correo"}
+                      </button>
+                      {avisoEnvio && avisoEnvio.sesion === s.id && (
+                        <span
+                          className={`text-[11px] mt-1 ml-3 ${
+                            avisoEnvio.ok
+                              ? "text-[var(--color-adp-pino)]"
+                              : "text-[var(--color-adp-atencion)]"
+                          }`}
+                        >
+                          {avisoEnvio.mensaje}
+                        </span>
+                      )}
                     </div>
                   );
                 })}

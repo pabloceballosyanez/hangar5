@@ -250,11 +250,26 @@ export function middleware(req: NextRequest) {
         const staffToken = req.cookies.get(STAFF_COOKIE)?.value;
         const rol = isStaffCookie(staffToken) ? getStaffRole(staffToken) : null;
 
-        if (rol && puede(rol, "admin")) {
+        /* ── Las pantallas del restaurante se resuelven por ZONA ────────
+           Antes esto exigía `puede(rol, "admin")` para CUALQUIER pantalla
+           de /admin. Maira (COCINERO) tiene `operacion` pero no `admin`,
+           así que el API de clientes la dejaba pasar (se resuelve por
+           zona) y la pantalla la rebotaba a /solo. Pablo: "si tiene que
+           cerrar una cuenta ella no puede. Debería poder ver clientes
+           para poder mostrar sus consumos".
+
+           Ahora la pantalla se resuelve igual que el API: entra quien
+           tenga la zona de esa ruta. Quien no tenga la zona, va a su
+           inicio. `admin` queda como llave general para /admin en seco. */
+        if (rol) {
           const zona = zonaDeRuta(pathname);
-          if (!zona || puede(rol, zona)) {
+          const entraPorZona = zona ? puede(rol, zona) : false;
+          const esLlaveGeneral = puede(rol, "admin");
+
+          if ((zona && entraPorZona) || (!zona && esLlaveGeneral)) {
             return NextResponse.next();
           }
+
           /* Tiene sesión pero no permiso para ESTA pantalla. Se le manda a
              su inicio en vez de un 403 muerto. Si el inicio es la misma
              ruta que pidió, se deja pasar: si no, el proxy redirige a sí
