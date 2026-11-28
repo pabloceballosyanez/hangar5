@@ -110,6 +110,24 @@ export async function PUT(req: NextRequest, { params }: Params) {
       if (!session) throw new Error("NOT_FOUND");
       if (session.status === "CLOSED") throw new Error("ALREADY_CLOSED");
 
+      /* ── Reclamar la sesión ANTES de cobrar ─────────────────────────
+         Leer y comprobar `status === CLOSED` no basta: dos peticiones
+         simultáneas (doble toque en el botón, o un reintento porque la
+         respuesta tardó) leen las dos OPEN y las dos escriben el cargo
+         en el libro del cliente.
+
+         Eso pasó con la cuenta de $30 de Miguel y Sonia el 26/11: dos
+         cargos idénticos en el mismo,minuto para la misma sesión.
+
+         updateMany con status OPEN en el filtro es atómico: solo UNA
+         petición puede ganarlo (count === 1). La segunda ve count === 0
+         y se va con ALREADY_CLOSED sin tocar dinero. */
+      const reclamo = await tx.serviceSession.updateMany({
+        where: { id: sessionId, status: "OPEN" },
+        data: { status: "CLOSING" },
+      });
+      if (reclamo.count === 0) throw new Error("ALREADY_CLOSED");
+
       /* ── El cobro NO se detiene por falta de entrega ─────────────────
          Pablo: "si pagan antes de entregar el producto está perfecto. No
          hay que detenerse."
@@ -296,8 +314,16 @@ export async function PUT(req: NextRequest, { params }: Params) {
               data: { status: "CLOSED", closedAt: new Date() },
               include: { customer: true },
             })
-          : await tx.serviceSession.findUnique({
+          /* ── Soltar el candado si la cuenta sigue abierta ──────────
+             Cuando falta entregar, Pablo decidió que se cobra igual pero
+             la cuenta NO se cierra. En ese caso hay que devolver el
+             status a OPEN, si no la sesión queda atorada en CLOSING y
+             nadie puede volver a cobrarla ni cerrarla.
+
+             El candado SOLO debe durar lo que dura esta transacción. */
+          : await tx.serviceSession.update({
               where: { id: sessionId },
+              data: { status: "OPEN" },
               include: { customer: true },
             });
 
