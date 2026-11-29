@@ -48,6 +48,20 @@ export default function LoginPage() {
      si estaba trabajando, si falló o si se colgó. Pablo: "se queda en la
      pantalla del PIN, no pasa nada". */
   const [paso, setPaso] = useState<'quieto' | 'validando' | 'entrando'>('quieto');
+  /* Red de seguridad: si por cualquier razón el paso se queda en
+     'validando' (una promesa que nunca resuelve, un finally que no corrió),
+     los botones del PIN quedarían deshabilitados y la pantalla muerta.
+     Pablo: "la pantalla no hace nada". Cada 25 s que siga así, se libera y
+     se le dice a la persona que lo intente otra vez. */
+  useEffect(() => {
+    if (paso === 'quieto') return;
+    const t = setTimeout(() => {
+      setPaso('quieto');
+      setPin('');
+      setError('La conexión se quedó esperando. Intenta de nuevo.');
+    }, 25_000);
+    return () => clearTimeout(t);
+  }, [paso]);
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get('vencida') === '1') {
       setAvisoVencida(true);
@@ -65,12 +79,19 @@ export default function LoginPage() {
   }, []);
 
   const handlePinInput = (digit: string) => {
-    if (pin.length < 4) {
-      const newPin = pin + digit;
-      setPin(newPin);
-      if (newPin.length === 4) {
-        handleLogin(newPin);
-      }
+    /* Si ya hay 4 dígitos y una validación en curso, se ignora el toque.
+       Antes solo se miraba `pin.length < 4`, y si algo dejaba el PIN en 4
+       sin navegar (un fallo raro, un catch que no llegó al final), los
+       botones quedaban deshabilitados para siempre y la pantalla "no hacía
+       nada". Pablo: "la pantalla no hace nada... uno ingresa de nuevo y
+       todo funciona de maravilla". */
+    if (paso !== 'quieto') return;
+
+    const nuevo = (pin + digit).slice(0, 4);
+    setPin(nuevo);
+    setError('');
+    if (nuevo.length === 4) {
+      handleLogin(nuevo);
     }
   };
 
@@ -184,6 +205,7 @@ export default function LoginPage() {
     setSelected(null);
     setPin('');
     setError('');
+    setPaso('quieto');
   };
 
   if (loading) {
@@ -293,7 +315,7 @@ export default function LoginPage() {
                 0
               </button>
               <button
-                onClick={() => { setPin(''); setError(''); }}
+                onClick={() => { setPin(''); setError(''); setPaso('quieto'); }}
                 className="aspect-square rounded-xl bg-white/5 border border-[#b88364]/10 hover:bg-white/10 hover:border-[#b88364]/30 text-[#b88364] text-xs font-medium transition-all"
               >
                 ⌫
