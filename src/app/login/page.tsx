@@ -43,6 +43,11 @@ export default function LoginPage() {
   /* Si el middleware rebotó porque la sesión venció, se dice. Antes la
      persona volvía al login sin saber por qué: "la bota el sistema". */
   const [avisoVencida, setAvisoVencida] = useState(false);
+  /* Qué está pasando mientras se valida el PIN. Sin esto, al tocar el
+     cuarto dígito la pantalla se quedaba igual y no había forma de saber
+     si estaba trabajando, si falló o si se colgó. Pablo: "se queda en la
+     pantalla del PIN, no pasa nada". */
+  const [paso, setPaso] = useState<'quieto' | 'validando' | 'entrando'>('quieto');
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get('vencida') === '1') {
       setAvisoVencida(true);
@@ -72,6 +77,7 @@ export default function LoginPage() {
   const handleLogin = async (finalPin?: string) => {
     if (!selected) return;
     setError('');
+    setPaso('validando');
     const p = finalPin || pin;
     
     try {
@@ -152,15 +158,25 @@ export default function LoginPage() {
            location.replace fuerza una petición de página completa,
            donde la cookie ya viaja seguro. replace en vez de href para
            que el botón "atrás" no regrese al formulario del PIN. */
+        setPaso('entrando');
         window.location.replace(adonde);
       } else {
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         setError(data.error || 'PIN incorrecto');
         setPin('');
+        setPaso('quieto');
       }
-    } catch {
-      setError('Error de conexión');
+    } catch (e) {
+      /* Se distingue el corte por tiempo de un error de red: si se quedó
+         colgado, la persona tiene que saberlo para poder avisar. */
+      const abortado = (e as Error)?.name === 'AbortError';
+      setError(
+        abortado
+          ? 'El servidor no respondió en 20 segundos. Revisa el internet de la tablet e intenta de nuevo.'
+          : `Error de conexión: ${(e as Error)?.message || 'no se pudo conectar'}`
+      );
       setPin('');
+      setPaso('quieto');
     }
   };
 
@@ -231,6 +247,18 @@ export default function LoginPage() {
                 />
               ))}
             </div>
+
+            {/* Qué está pasando. Antes, al tocar el cuarto dígito, la
+                pantalla se quedaba idéntica: no se sabía si trabajaba o
+                si se trabó. */}
+            {paso !== 'quieto' && !error && (
+              <div className="flex items-center justify-center gap-2 mb-4">
+                <span className="w-3 h-3 rounded-full border-2 border-[#b88364] border-t-transparent animate-spin" />
+                <p className="text-xs text-[#b88364]">
+                  {paso === 'validando' ? 'Comprobando el PIN…' : 'Entrando…'}
+                </p>
+              </div>
+            )}
 
             {/* Aviso de sesión vencida: no es un error de la persona,
                 es que pasó el tiempo. Va en ámbar, no en rojo. */}
