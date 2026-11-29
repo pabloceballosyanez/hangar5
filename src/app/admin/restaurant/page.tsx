@@ -47,7 +47,7 @@ export default async function RestaurantDashboardPage() {
   const { start: todayStart, end: todayEnd } = getTodayBounds();
 
   // ─── Stats ──────────────────────────────────────────────────────────────────
-  const [activeOrdersCount, dailyPaymentsResult, occupiedSessionsCount, staffPresentCount, totalMenuItems, lowStockIngredients] =
+  const [activeOrdersCount, pagosPorMetodo, occupiedSessionsCount, staffPresentCount, totalMenuItems, lowStockIngredients] =
     await Promise.all([
       prisma.order.count({
         where: {
@@ -55,8 +55,20 @@ export default async function RestaurantDashboardPage() {
           createdAt: { gte: todayStart, lt: todayEnd },
         },
       }),
-      prisma.payment.aggregate({
+      /* ── Ventas del día separadas por cómo entró el dinero ──────────
+         Pablo: "en el reporte del día del dashboard me puedes separar
+         las ventas del día en tres secciones? efectivo, tarjeta y a
+         cuenta".
+
+         Un solo monto no dice si la caja cuadra: no es lo mismo $500 en
+         efectivo (que deben estar en el cajón) que $500 a cuenta (que es
+         deuda del cliente). Se agrupa por método y se arma el desglose
+         abajo, sumando lo que haya: efectivo, tarjeta, transferencia,
+         MercadoPago y a cuenta. */
+      prisma.payment.groupBy({
+        by: ["method"],
         _sum: { amount: true },
+        _count: { _all: true },
         where: {
           status: "COMPLETED",
           paidAt: { gte: todayStart, lt: todayEnd },
@@ -95,7 +107,38 @@ export default async function RestaurantDashboardPage() {
       }),
     ]);
 
-  const dailySales = dailyPaymentsResult._sum.amount ?? 0;
+  /* ── El desglose del día ──────────────────────────────────────────────
+     Se arman las tres secciones que pidió Pablo, más transferencia y
+     MercadoPago por si algún día se usan. `porMetodo` es el mapa crudo
+     por si hace falta otro método después. */
+  const porMetodo = new Map<string, { total: number; count: number }>();
+  for (const g of pagosPorMetodo) {
+    porMetodo.set(g.method ?? "OTRO", {
+      total: (g._sum.amount ?? 0) / 100,
+      count: g._count._all,
+    });
+  }
+  const leer = (m: string) => porMetodo.get(m) ?? { total: 0, count: 0 };
+
+  const ventasEfectivo = leer("CASH");
+  const ventasTarjeta = leer("CARD");
+  const ventasCuenta = leer("ON_ACCOUNT");
+  const ventasTransferencia = leer("TRANSFER");
+  /* MercadoPago es cobro con tarjeta en línea: cuenta como tarjeta. */
+  const ventasMP = leer("MP");
+
+  const tarjetaTotal = ventasTarjeta.total + ventasMP.total;
+  const tarjetaCount = ventasTarjeta.count + ventasMP.count;
+
+  const dailySales =
+    ventasEfectivo.total +
+    tarjetaTotal +
+    ventasCuenta.total +
+    ventasTransferencia.total +
+    /* Cualquier método que no sea de los conocidos no se pierde. */
+    [...porMetodo.entries()]
+      .filter(([m]) => !["CASH", "CARD", "ON_ACCOUNT", "TRANSFER", "MP"].includes(m))
+      .reduce((s, [, v]) => s + v.total, 0);
 
   // ─── Recent orders ──────────────────────────────────────────────────────────
   const recentOrders = await prisma.order.findMany({
@@ -189,20 +232,74 @@ export default async function RestaurantDashboardPage() {
           </div>
         </Link>
 
-        {/* Daily sales */}
-        <Link
-          href="/admin/restaurant/orders"
-          className="block bg-white rounded-xl shadow-sm border border-[var(--color-adp-borde)] hover:shadow-md transition-shadow"
-        >
-          <div className="p-5">
-            <div className="flex items-center justify-between">
-              <p className="text-sm font-medium text-[var(--color-adp-tinta-2)]">Ventas del día</p>
-              <span className="w-2 h-2 rounded-full bg-[var(--color-adp-listo)] text-white" />
-            </div>
-            <p className="mt-2 text-3xl font-bold text-[var(--color-adp-tinta)]">{formatPesos(dailySales)}</p>
-            <p className="mt-1 text-xs text-[var(--color-adp-tinta-2)]">MXN</p>
+        {/* Daily sales — desglosado por cómo entró el dinero */}
+        <div className="bg-white rounded-xl shadow-sm border border-[var(--color-adp-borde)] p-5">
+          <div className="flex items-center justify-between mb-3">
+            <p className="text-sm font-medium text-[var(--color-adp-tinta-2)]">Ventas del día</p>
+            <span className="w-2 h-2 rounded-full bg-[var(--color-adp-listo)] text-white" />
           </div>
-        </Link>
+
+          <p className="text-3xl font-bold text-[var(--color-adp-tinta)] mb-4">{formatPesos(dailySales)}</p>
+
+          {/* Tres secciones: efectivo, tarjeta y a cuenta. Cada una dice
+              cuántos cobros la componen, para poder cruzar contra la caja
+              y contra la terminal. */}
+          <div className="space-y-1.5 pt-3 border-t border-[var(--color-adp-borde)]">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-xs text-[var(--color-adp-tinta-2)]">
+                Efectivo
+                {ventasEfectivo.count > 0 && (
+                  <span className="text-[10px] opacity-70"> · {ventasEfectivo.count}</span>
+                )}
+              </span>
+              <span className="text-sm font-semibold text-[var(--color-adp-tinta)]">
+                {formatPesos(ventasEfectivo.total)}
+              </span>
+            </div>
+
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-xs text-[var(--color-adp-tinta-2)]">
+                Tarjeta
+                {tarjetaCount > 0 && (
+                  <span className="text-[10px] opacity-70"> · {tarjetaCount}</span>
+                )}
+              </span>
+              <span className="text-sm font-semibold text-[var(--color-adp-tinta)]">
+                {formatPesos(tarjetaTotal)}
+              </span>
+            </div>
+
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-xs text-[var(--color-adp-tinta-2)]">
+                A cuenta
+                {ventasCuenta.count > 0 && (
+                  <span className="text-[10px] opacity-70"> · {ventasCuenta.count}</span>
+                )}
+              </span>
+              <span className="text-sm font-semibold text-[var(--color-adp-atencion)]">
+                {formatPesos(ventasCuenta.total)}
+              </span>
+            </div>
+
+            {ventasTransferencia.total > 0 && (
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-xs text-[var(--color-adp-tinta-2)]">
+                  Transferencia
+                  <span className="text-[10px] opacity-70"> · {ventasTransferencia.count}</span>
+                </span>
+                <span className="text-sm font-semibold text-[var(--color-adp-tinta)]">
+                  {formatPesos(ventasTransferencia.total)}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* Cuánto de todo eso es dinero físico, que es lo que tiene que
+              estar en el cajón al cerrar. */}
+          <p className="mt-3 pt-3 border-t border-[var(--color-adp-borde)] text-[10px] text-[var(--color-adp-tinta-2)]">
+            En caja debería haber {formatPesos(ventasEfectivo.total)} en efectivo
+          </p>
+        </div>
 
         {/* Active sessions */}
         <Link
