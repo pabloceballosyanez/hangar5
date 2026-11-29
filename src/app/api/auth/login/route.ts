@@ -6,13 +6,9 @@ import type { StaffRole } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
-function getClientIP(req: NextRequest): string {
-  return req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-}
 
 // POST /api/auth/login — login por PIN
 export async function POST(req: NextRequest) {
-  const ip = getClientIP(req);
 
   try {
     const { staffId, pin } = await req.json();
@@ -21,31 +17,23 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "ID y PIN requeridos" }, { status: 400 });
     }
 
-    /* Dos límites, no uno.
-       ────────────────────────────────────────────────────────────────
-       Antes solo se contaba por IP. En el Hangar todos salen por la
-       misma IP pública, así que el bloqueo de una persona dejaba fuera a
-       todo el equipo: Nina se equivocaba cinco veces y Cheny no podía
-       entrar. Y yo, probando desde la Mac, tumbé el acceso de Pablo.
+    /* ── Solo se limita POR PERSONA ──────────────────────────────────
+       Antes había además un límite de 40 intentos por IP cada 15 min.
+       En el Hangar 5 todas las tablets comparten la misma IP pública,
+       así que los errores de una persona bloqueaban a todo el equipo:
+       Pablo: "intenté en otra tableta con el pin de Maira y no me dejó,
+       pero hay una sesión abierta en otra tablet".
 
-         · Por PERSONA: 6 intentos. Es el límite que de verdad protege:
-           un PIN de 4 dígitos con 6 pruebas por ventana es inatacable.
-         · Por IP: 40. Solo para frenar a un robot que barra nombres.
+       Ese límite castigaba al inocente. Se quitó.
 
-       Así, quien se equivoque solo se bloquea a sí mismo. */
+       El de por persona se queda en 6 cada 15 min: ahí sí importa,
+       porque evita que alguien adivine un PIN de 4 dígitos a fuerza
+       bruta. Quien se equivoque se bloquea solo a sí mismo. */
     const limitePersona = rateLimit(`pin:${staffId}`, 6, 900);
     if (!limitePersona.allowed) {
       return NextResponse.json(
         { error: `Demasiados intentos para este usuario. Intenta en ${limitePersona.resetIn} segundos.` },
         { status: 429, headers: { "Retry-After": String(limitePersona.resetIn) } }
-      );
-    }
-
-    const limiteIp = rateLimit(`staff-login:${ip}`, 40, 900);
-    if (!limiteIp.allowed) {
-      return NextResponse.json(
-        { error: `Demasiados intentos desde esta red. Intenta en ${limiteIp.resetIn} segundos.` },
-        { status: 429, headers: { "Retry-After": String(limiteIp.resetIn) } }
       );
     }
 
