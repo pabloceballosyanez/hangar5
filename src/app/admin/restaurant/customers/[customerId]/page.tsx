@@ -107,6 +107,9 @@ export default function CustomerDetailPage() {
   const [cargarServicioEn, setCargarServicioEn] = useState<string | null>(null);
   const [servicioItemId, setServicioItemId] = useState('');
   const [servicioCantidad, setServicioCantidad] = useState(1);
+  /* Lo que se está escribiendo en cantidad. Se mantiene como texto para
+     poder borrar el "1" inicial; se convierte a número al salir del campo. */
+  const [cantidadServicioTexto, setCantidadServicioTexto] = useState('1');
   const [servicioCargando, setServicioCargando] = useState(false);
   const [servicioError, setServicioError] = useState<string | null>(null);
   /* Quitar un servicio pide PIN de supervisor: igual que cancelar una
@@ -123,6 +126,10 @@ export default function CustomerDetailPage() {
      toca el botón. El aviso dice a qué correo fue o qué falló. */
   const [enviandoCuenta, setEnviandoCuenta] = useState<string | null>(null);
   const [avisoEnvio, setAvisoEnvio] = useState<{ sesion: string; ok: boolean; mensaje: string } | null>(null);
+  /* Enviar el CONSOLIDADO completo (todas las visitas) por correo, no una
+     sesión suelta. */
+  const [enviandoEstado, setEnviandoEstado] = useState(false);
+  const [avisoEstadoCuenta, setAvisoEstadoCuenta] = useState<{ ok: boolean; mensaje: string } | null>(null);
   const [quitarPin, setQuitarPin] = useState('');
   const [paySuccess, setPaySuccess] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -136,6 +143,38 @@ export default function CustomerDetailPage() {
 
   /* Manda la cuenta al correo del cliente. Si el cliente no tiene correo,
      se le pregunta al usuario por uno antes de intentar. */
+  /* Manda el estado de cuenta completo: todos los consumos agrupados por
+     día, pagos y saldo. Si el cliente no tiene correo, se pregunta. */
+  const enviarEstadoCuenta = async () => {
+    let para: string | null = null;
+    if (!customer?.email) {
+      para = window.prompt('Este cliente no tiene correo registrado.\n¿A qué correo mando el estado de cuenta?');
+      if (!para) return;
+    }
+    setEnviandoEstado(true);
+    setAvisoEstadoCuenta(null);
+    try {
+      const res = await fetch(`/api/admin/restaurant/customers/${customerId}/enviar-estado-cuenta`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(para ? { para } : {}),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setAvisoEstadoCuenta({
+          ok: true,
+          mensaje: `Estado de cuenta enviado a ${data.enviadoA} · ${data.renglones} consumos en ${data.visitas} visitas`,
+        });
+      } else {
+        setAvisoEstadoCuenta({ ok: false, mensaje: data.error || 'No se pudo enviar' });
+      }
+    } catch {
+      setAvisoEstadoCuenta({ ok: false, mensaje: 'Error de conexión' });
+    } finally {
+      setEnviandoEstado(false);
+    }
+  };
+
   const enviarCuenta = async (sessionId: string, label: string) => {
     let para: string | null = null;
     if (!customer?.email) {
@@ -229,6 +268,7 @@ export default function CustomerDetailPage() {
          y conviene verlo al instante. */
       setServicioItemId('');
       setServicioCantidad(1);
+      setCantidadServicioTexto('1');
       setCargarServicioEn(null);
       const abiertas = customer?.sessions.filter(s => s.status === 'OPEN').map(s => s.id) ?? [];
       if (abiertas.length) await cargarServicios(abiertas);
@@ -842,10 +882,36 @@ export default function CustomerDetailPage() {
                       {resumenConsumos.length} consumos · {diasResumen.length} {diasResumen.length === 1 ? "día" : "días"} · {formatPrice(totalResumen)}
                     </p>
                   </div>
-                  <span className="text-xs font-medium text-[var(--color-adp-pino)]">
-                    {resumenAbierto ? "Ocultar" : "Ver resumen"}
-                  </span>
-                </button>
+                  <div className="flex items-center gap-3">
+                    {/* Enviar el consolidado completo por correo. Pablo:
+                        "cuando pido el resumen de todas las operaciones no
+                        me deja enviarlo por correo. Solo se puede mandar
+                        las ordenes individuales. creo que lo mas
+                        importante es el consolidado completo". */}
+                    <button
+                      onClick={(e) => { e.stopPropagation(); enviarEstadoCuenta(); }}
+                      disabled={enviandoEstado}
+                      className="text-xs font-medium text-[var(--color-adp-tinta-2)] hover:text-[var(--color-adp-pino)] disabled:opacity-50 transition-colors"
+                    >
+                      {enviandoEstado ? "Enviando…" : "Enviar al correo"}
+                    </button>
+                    <span className="text-xs font-medium text-[var(--color-adp-pino)]">
+                      {resumenAbierto ? "Ocultar" : "Ver resumen"}
+                    </span>
+                  </div>
+                  </button>
+
+                  {avisoEstadoCuenta && (
+                  <p
+                    className={`px-5 pb-2 text-[11px] ${
+                      avisoEstadoCuenta.ok
+                        ? "text-[var(--color-adp-pino)]"
+                        : "text-[var(--color-adp-atencion)]"
+                    }`}
+                  >
+                    {avisoEstadoCuenta.mensaje}
+                  </p>
+                  )}
 
                 {resumenAbierto && (
                   <div className="px-5 pb-4 space-y-4">
