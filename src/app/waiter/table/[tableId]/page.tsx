@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
+import { comprobarSesion } from '@/lib/comprobar-sesion';
 import { useRouter, useParams } from 'next/navigation';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -393,7 +394,9 @@ export default function WaiterTablePage() {
   }, [tableId]);
 
   useEffect(() => {
-    fetch('/api/auth/login').then(r => { if (!r.ok) router.replace('/login'); });
+    /* Reintenta antes de sacar a nadie: un fallo de red no es falta de
+       sesión. Solo se va al login si el servidor DICE que no hay. */
+    comprobarSesion().then(r => { if (r.estado === 'sin-sesion') router.replace('/login'); });
     loadData();
   }, [router, loadData]);
 

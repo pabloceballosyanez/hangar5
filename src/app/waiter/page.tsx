@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
+import { comprobarSesion } from '@/lib/comprobar-sesion';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { SalirOPanel } from '@/components/SalirOPanel';
@@ -165,26 +166,30 @@ export default function WaiterHomePage() {
 
   useEffect(() => {
     // Leer sesión del login principal por PIN
-    fetch('/api/auth/login')
-      .then(r => r.ok ? r.json() : null)
-      .then(data => {
-        if (!data?.staff) {
-          router.replace('/login');
-          return;
-        }
-        /* Antes exigía ser MESERO y nadie más podía usar el mesero, ni el
-           gerente para cubrir un turno. Ahora entra quien tenga acceso a
-           operación; el resto se va a su pantalla. */
-        const rol = data.staff.role as string;
-        if (!['MESERO', 'GERENTE', 'SUPER_ADMIN', 'CAJA'].includes(rol)) {
-          router.replace('/login');
-          return;
-        }
-        setWaiterName(data.staff.name);
-        setPuedeAdmin(rol !== 'MESERO');
+    comprobarSesion().then(r => {
+      /* Solo se sale si el servidor DICE que no hay sesión. Si no se pudo
+         preguntar (red, Render despertando), se deja la pantalla como
+         está: sacar al mesero a media toma de pedido es peor. */
+      if (r.estado === 'sin-respuesta') {
         loadSessions();
-      })
-      .catch(() => router.replace('/login'));
+        return;
+      }
+      if (r.estado === 'sin-sesion') {
+        router.replace('/login');
+        return;
+      }
+      /* Antes exigía ser MESERO y nadie más podía usar el mesero, ni el
+         gerente para cubrir un turno. Ahora entra quien tenga acceso a
+         operación; el resto se va a su pantalla. */
+      const rol = r.staff.role as string;
+      if (!['MESERO', 'GERENTE', 'SUPER_ADMIN', 'CAJA'].includes(rol)) {
+        router.replace('/login');
+        return;
+      }
+      setWaiterName(r.staff.name ?? '');
+      setPuedeAdmin(rol !== 'MESERO');
+      loadSessions();
+    });
   }, [router, loadSessions]);
 
   // Auto-refresh every 30s
