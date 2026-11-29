@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { inicioDe } from '@/lib/permisos';
+import { inicioDe, puede, zonaDeRuta } from '@/lib/permisos';
 
 interface Staff {
   id: string;
@@ -94,8 +94,22 @@ export default function LoginPage() {
           router.push('/mi-pin');
           return;
         }
+        /* ── Solo se respeta ?from= si el rol puede entrar ahí ─────────
+           Si Maira trae en el navegador una URL vieja con
+           ?from=/admin/restaurant, respetarla la metía en un bucle: el
+           middleware la devolvía, ella ponía el PIN, y regresaba al mismo
+           lugar. Ahora, si su rol no tiene la zona de esa ruta, se va a
+           su propio inicio y el círculo se rompe. */
         const destino = new URLSearchParams(window.location.search).get('from');
-        const adonde = destino?.startsWith('/') ? destino : inicioDe(role);
+        let adonde = inicioDe(role);
+        if (destino?.startsWith('/')) {
+          const zonaDestino = zonaDeRuta(destino);
+          /* Sin zona (una ruta que no es del panel) o con la zona que le
+             toca: se respeta. Si no, al inicio del rol. */
+          if (!zonaDestino || puede(role, zonaDestino)) {
+            adonde = destino;
+          }
+        }
 
         /* ── Confirmar que la sesión quedó guardada ────────────────────
            El PIN puede ser correcto y aun así el navegador rechazar la

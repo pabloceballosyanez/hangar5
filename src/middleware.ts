@@ -279,8 +279,27 @@ export function middleware(req: NextRequest) {
              su inicio en vez de un 403 muerto. Si el inicio es la misma
              ruta que pidió, se deja pasar: si no, el proxy redirige a sí
              mismo en bucle y el navegador acaba en el login. */
+          /* ── Sin excepciones para /admin/restaurant ────────────────────
+             Antes decía:
+               if (inicio === pathname || pathname === "/admin" ||
+                   pathname === "/admin/restaurant") return NextResponse.next();
+
+             Esa excepción se puso para evitar un bucle, y creó uno peor:
+             dejaba pasar a COCINERO a /admin/restaurant, y esa pantalla
+             (admin/restaurant/page.tsx:44) exige permiso "admin" y la
+             devolvía a /login?from=/admin/restaurant. Maira ponía su PIN,
+             entraba, y volvía al mismo lugar: bucle infinito hasta
+             cerrar el navegador.
+
+             Pablo: "la primera vez como que carga algo y luego vuelve al
+             inicio; a veces se queda en loop infinito hasta cerrar el
+             navegador".
+
+             Ahora solo se deja pasar cuando el inicio del rol ES la ruta
+             pedida (ahí sí habría bucle). Para todo lo demás se redirige
+             a su propio inicio, que es donde tiene que estar. */
           const inicio = inicioDe(rol);
-          if (inicio === pathname || pathname === "/admin" || pathname === "/admin/restaurant") {
+          if (inicio === pathname) {
             return NextResponse.next();
           }
           return NextResponse.redirect(new URL(inicio, req.url));
