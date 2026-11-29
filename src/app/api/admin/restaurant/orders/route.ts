@@ -175,11 +175,11 @@ export async function GET(req: NextRequest) {
         { status: { in: ["SERVED", "PAID"] } },
       ];
 
-      const noCancelada = { status: { not: "CANCELLED" } };
+      const noCancelada = { status: { notIn: ["CANCELLED", "PENDING_PAYMENT"] } };
 
       switch (clave) {
         case "activas":
-          /* Aún en la cocina: no entregada y no cancelada. */
+          /* Aún en la cocina: no entregada, no cancelada y no PENDING_PAYMENT. */
           where.AND = [noCancelada, { NOT: { OR: entregadaOR } }];
           break;
         case "por-entregar":
@@ -228,6 +228,7 @@ export async function GET(req: NextRequest) {
           include: { table: true, customer: true },
         },
         table: true,
+        ubicacion: { select: { clave: true, nombre: true } },
         orderItems: {
           include: {
             menuItem: true,

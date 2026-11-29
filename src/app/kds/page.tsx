@@ -4,6 +4,15 @@ import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { SalirOPanel } from '@/components/SalirOPanel';
 import { MarkReadyButton } from './MarkReadyButton';
+import {
+  IconoAlerta,
+  IconoBolsa,
+  IconoCheck,
+  IconoPin,
+  IconoReloj,
+  IconoTarjeta,
+  IconoUsuario,
+} from '@/components/pedir/IconosPedir';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -19,25 +28,12 @@ const stationLabel: Record<string, string> = {
   COLD_STATION: 'Estación Fría',
 };
 
-/* De dónde viene el pedido. MOSTRADOR es la barra del Despegue: se
-   mostraba el texto crudo y en cocina no sabían qué significaba. */
 const sourceLabel: Record<string, string> = {
   WAITER: 'Mesero',
-  QR: 'QR',
+  QR: 'Mesa QR',
   ADMIN: 'Admin',
   MOSTRADOR: 'Despegue',
-};
-
-const urgencyBorderBg: Record<string, string> = {
-  low: 'border-green-400 bg-green-50',
-  medium: 'border-amber-400 bg-amber-50',
-  high: 'border-red-400 bg-red-50',
-};
-
-const urgencyDot: Record<string, string> = {
-  low: 'bg-green-500',
-  medium: 'bg-amber-500',
-  high: 'bg-red-500',
+  ONLINE: 'Pedido en línea',
 };
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -55,11 +51,15 @@ interface KDSItem {
 
 interface KDSOrder {
   id: string;
-  tableNumber: string | number;
+  tableNumber: string | number | null;
   tableName: string | null;
   source: string;
   status: string;
   customerName: string | null;
+  codigoRecogida: string | null;
+  recogidaTipo: string | null;
+  recogidaHoraMX: string | null;
+  minutosParaRecogida: number | null;
   paymentMethod: string | null;
   paymentStatus: string | null;
   elapsed: number;
@@ -73,33 +73,37 @@ export default function KDSPage() {
   const [orders, setOrders] = useState<KDSOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [lastRefresh, setLastRefresh] = useState<Date>(new Date());
-  /* Quién está frente a la pantalla. Decide si el botón de salida vuelve
-     al panel o cierra sesión: cocina no tiene acceso al admin. */
   const [puedeAdmin, setPuedeAdmin] = useState(true);
 
   const fetchOrders = useCallback(async () => {
     try {
-      const res = await fetch('/api/admin/restaurant/kds');
+      const res = await fetch('/api/admin/restaurant/kds', { cache: 'no-store' });
       if (!res.ok) return;
       const grouped = await res.json();
 
       const now = Date.now();
       const allOrders: KDSOrder[] = [];
 
-      for (const [, stationOrders] of Object.entries(grouped) as [string, unknown[]][]) {
+      for (const [stationKey, stationOrders] of Object.entries(grouped) as [string, unknown[]][]) {
         for (const raw of stationOrders) {
           const o = raw as Record<string, unknown>;
           const items = (o.items as Array<Record<string, unknown>>) || [];
           const elapsedMs = now - new Date(o.createdAt as string).getTime();
-          const elapsedMinutes = Math.floor(elapsedMs / 60000);
+          const elapsedMinutes = Math.max(0, Math.floor(elapsedMs / 60000));
+          const tableObj = o.table as Record<string, unknown> | null;
 
           allOrders.push({
             id: o.orderId as string,
-            tableNumber: (o.table as Record<string, unknown>)?.number as string | number,
-            tableName: ((o.table as Record<string, unknown>)?.name as string) || null,
+            tableNumber: (tableObj?.number as string | number) ?? null,
+            tableName: (tableObj?.name as string) || null,
             source: o.source as string,
             status: o.orderStatus as string,
             customerName: (o.customerName as string) || null,
+            codigoRecogida: (o.codigoRecogida as string) || null,
+            recogidaTipo: (o.recogidaTipo as string) || null,
+            recogidaHoraMX: (o.recogidaHoraMX as string) || null,
+            minutosParaRecogida:
+              typeof o.minutosParaRecogida === 'number' ? o.minutosParaRecogida : null,
             paymentMethod: (o.paymentMethod as string) || null,
             paymentStatus: (o.paymentStatus as string) || null,
             elapsed: elapsedMinutes,
@@ -110,17 +114,13 @@ export default function KDSPage() {
               variantName: (item.variant as string) || null,
               quantity: item.quantity as number,
               specialInstructions: (item.specialInstructions as string) || null,
-              modifiers: (item.modifiers as string[])?.map((m: string) => ({
-                modifierName: m,
-                priceDelta: 0,
-              })) || [],
+              modifiers:
+                (item.modifiers as string[])?.map((m: string) => ({
+                  modifierName: m,
+                  priceDelta: 0,
+                })) || [],
               status: item.status as string,
-              prepStation: (() => {
-                for (const [station, ords] of Object.entries(grouped) as [string, unknown[]][]) {
-                  if (ords.includes(raw)) return station;
-                }
-                return 'KITCHEN';
-              })(),
+              prepStation: stationKey,
             })),
           });
         }
@@ -139,8 +139,6 @@ export default function KDSPage() {
     fetchOrders();
     const interval = setInterval(fetchOrders, 15000);
 
-    /* Con qué rol se entró. Si es cocina, el botón de salida cierra
-       sesión en vez de intentar volver al panel, que no le toca. */
     fetch('/api/auth/login')
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
@@ -152,7 +150,6 @@ export default function KDSPage() {
     return () => clearInterval(interval);
   }, [fetchOrders]);
 
-  // Group by station
   const stationSet = new Set<string>();
   for (const order of orders) {
     for (const item of order.items) {
@@ -168,6 +165,8 @@ export default function KDSPage() {
     );
   }
 
+  const totalOnline = orders.filter((o) => o.source === 'ONLINE').length;
+
   if (loading) {
     return (
       <div className="min-h-screen bg-ink text-snow flex items-center justify-center">
@@ -181,37 +180,36 @@ export default function KDSPage() {
 
   return (
     <div className="min-h-screen bg-ink text-snow">
-      {/* Encabezado. Antes el KDS entraba a pelo, sin forma de salir: en
-          una tablet con la pantalla bloqueada no había vuelta al admin.
-          Ahora lleva el mismo encabezado que la barra del Despegue. */}
       <header className="op-header">
         <div className="min-w-0">
           <h1 className="op-title text-snow">Cocina</h1>
-          <p className="op-small text-smoke">
-            {orders.length} {orders.length === 1 ? 'orden en curso' : 'órdenes en curso'}
-            {' · '}
-            <span className="text-brass">en vivo</span>
+          <p className="op-small text-smoke flex flex-wrap items-center gap-x-2">
+            <span>
+              {orders.length} {orders.length === 1 ? 'orden en curso' : 'órdenes en curso'}
+            </span>
+            {totalOnline > 0 && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#3A5A44] text-white text-[11px] font-bold">
+                <IconoBolsa size={11} />
+                {totalOnline} en línea
+              </span>
+            )}
+            <span className="text-brass font-semibold">en vivo</span>
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <span className="hidden sm:inline op-micro text-smoke tabular-nums">
-            {lastRefresh.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+            {lastRefresh.toLocaleTimeString('es-MX', {
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit',
+            })}
           </span>
-          <button
-            onClick={fetchOrders}
-            className="op-btn op-btn-ghost op-btn-sm"
-          >
+          <button onClick={fetchOrders} className="op-btn op-btn-ghost op-btn-sm">
             Actualizar
           </button>
-          {/* Vuelta al Modo Solo. Cocina y barra ahora entran por ahí
-              cuando se quedan solos: cobran y luego regresan al KDS a
-              seguir preparando. */}
           <Link href="/solo" className="op-btn op-btn-ghost op-btn-sm">
             ← Modo Solo
           </Link>
-          {/* Salida. En pantalla bloqueada (PWA o kiosco) no hay botón
-              atrás del navegador. Para quien no tiene acceso al panel,
-              este botón cierra sesión en vez de rebotarlo. */}
           <SalirOPanel puedeAdmin={puedeAdmin} />
         </div>
       </header>
@@ -238,111 +236,214 @@ export default function KDSPage() {
                   </span>
                 </h2>
 
-                {stationOrders.map((order) => (
-                  <div
-                    key={order.id}
-                    className={`rounded-xl p-4 ${ order.urgency === 'high' ? 'op-bad' : order.urgency === 'medium' ? 'op-warn' : 'op-good' }`}
-                  >
-                    <div className="flex items-center justify-between mb-3 pb-2 border-b border-hair">
-                      <div>
-                        {order.source === "QR" && order.customerName ? (
-                          <>
-                            <div className="flex items-center gap-2">
-                              <span className="op-lead text-snow">
-                                {order.customerName}
-                              </span>
-                              <span className="op-small bg-brass/15 text-brass px-1.5 py-0.5 rounded font-bold">📱</span>
-                            </div>
-                            <p className="op-small text-smoke mt-1">
-                              📍 Mesa {order.tableNumber}
-                              {order.tableName ? ` · ${order.tableName}` : ""}
-                            </p>
-                          </>
-                        ) : (
-                          <>
-                            <div className="flex items-center gap-2">
-                              <span className="op-hero text-snow">
-                                {order.tableNumber}
-                              </span>
-                              {order.tableName && (
-                                <span className="op-small text-smoke">
-                                  {order.tableName}
-                                </span>
-                              )}
-                            </div>
-                            {order.customerName && (
-                              <p className="op-small text-ash mt-1">👤 {order.customerName}</p>
-                            )}
-                          </>
-                        )}
-                        {order.paymentMethod && (
-                          <p className="op-small text-smoke mt-1">
-                            {order.paymentMethod === "CASH" ? "💵 Efectivo" : order.paymentMethod === "MP" ? "💳 Tarjeta" : order.paymentMethod}
-                            {order.paymentStatus === "COMPLETED" ? " ✅" : order.paymentStatus === "PENDING" ? " ⏳" : ""}
-                          </p>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-3">
-                        <span className="op-body font-bold text-snow">
-                          {order.elapsed < 60
-                            ? `${order.elapsed} min`
-                            : `${Math.floor(order.elapsed / 60)}h ${order.elapsed % 60}m`}
-                        </span>
-                        <span
-                          className={`inline-block w-4 h-4 rounded-full ${ order.urgency === 'high' ? 'bg-red-500' : order.urgency === 'medium' ? 'bg-amber-500' : 'bg-green-500' }`}
-                        />
-                      </div>
-                    </div>
+                {stationOrders.map((order) => {
+                  const esOnline = order.source === 'ONLINE';
+                  const urgenciaBorde =
+                    order.urgency === 'high'
+                      ? 'border-[#B3261E]'
+                      : order.urgency === 'medium'
+                      ? 'border-[#A35C00]'
+                      : esOnline
+                      ? 'border-[#3A5A44]'
+                      : 'border-[#E7DED2]';
 
-                    <div className="space-y-2">
-                      {order.items.map((item) => (
-                        <div
-                          key={item.id}
-                          className="bg-ink-3 rounded-lg p-3"
-                        >
-                          <div className="flex items-start justify-between">
-                            <div className="flex-1 min-w-0">
-                              <p className="op-body font-bold text-snow">
-                                {item.quantity}x {item.menuItemName}
-                              </p>
-                              {item.variantName && (
-                                <p className="op-body text-ash">
-                                  Variante: {item.variantName}
-                                </p>
-                              )}
-                              {item.modifiers.length > 0 && (
-                                <div className="flex flex-wrap gap-1 mt-1">
-                                  {item.modifiers.map((mod, mi) => (
-                                    <span
-                                      key={mi}
-                                      className="op-small bg-ink-3 text-ash px-2 py-0.5 rounded-full border border-hair"
-                                    >
-                                      {mod.modifierName}
-                                    </span>
-                                  ))}
-                                </div>
-                              )}
-                              {item.specialInstructions && (
-                                <p className="op-body text-yellow-400 font-medium mt-1 italic">
-                                  ⚠️ {item.specialInstructions}
-                                </p>
-                              )}
-                            </div>
-                            <MarkReadyButton
-                              orderId={order.id}
-                              itemId={item.id}
-                              itemName={item.menuItemName}
-                            />
+                  const badgeUrgenciaRecogida =
+                    order.recogidaTipo === 'PROGRAMADA' &&
+                    typeof order.minutosParaRecogida === 'number'
+                      ? order.minutosParaRecogida <= 0
+                        ? 'bg-[#B3261E] text-white'
+                        : order.minutosParaRecogida <= 15
+                        ? 'bg-[#A35C00] text-white'
+                        : 'bg-[#F4EFE8] text-[#2A2622] border border-[#D9CFC0]'
+                      : 'bg-[#ECF1ED] text-[#2F4A38] border border-[#C6D8CB]';
+
+                  return (
+                    <article
+                      key={`${station}-${order.id}`}
+                      className={`bg-[#FFFEFB] rounded-2xl p-4 border shadow-xs ${urgenciaBorde} ${
+                        esOnline ? 'border-l-[5px] border-l-[#3A5A44]' : 'border-l-[5px]'
+                      }`}
+                    >
+                      {/* Cabecera de la tarjeta */}
+                      {esOnline ? (
+                        <div className="pb-3 mb-3 border-b border-[#E7DED2] space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#3A5A44] text-white text-[11px] font-extrabold uppercase tracking-wider">
+                              <IconoBolsa size={12} />
+                              <span>PEDIDO EN LÍNEA</span>
+                            </span>
+
+                            {order.codigoRecogida && (
+                              <span className="px-2.5 py-1 rounded-lg bg-[#F4EFE8] border-2 border-[#3A5A44] font-mono text-[19px] font-extrabold tracking-[0.14em] text-[#1C1917] leading-none">
+                                {order.codigoRecogida}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-baseline justify-between gap-2">
+                            <p className="text-[24px] font-extrabold text-[#1C1917] leading-tight truncate">
+                              {order.customerName || 'Cliente en línea'}
+                            </p>
+                            <span
+                              className={`op-pill shrink-0 ${
+                                order.urgency === 'high'
+                                  ? 'op-bad'
+                                  : order.urgency === 'medium'
+                                  ? 'op-warn'
+                                  : 'op-good'
+                              }`}
+                            >
+                              {order.elapsed < 60
+                                ? `${order.elapsed} min`
+                                : `${Math.floor(order.elapsed / 60)}h ${order.elapsed % 60}m`}
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            {order.recogidaHoraMX && (
+                              <span
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[12px] font-extrabold ${badgeUrgenciaRecogida}`}
+                              >
+                                <IconoReloj size={13} />
+                                <span>
+                                  {order.recogidaTipo === 'PROGRAMADA'
+                                    ? `Recoger a las ${order.recogidaHoraMX}`
+                                    : `Recoger ahora · aprox. ${order.recogidaHoraMX}`}
+                                </span>
+                              </span>
+                            )}
+                            <span className="inline-flex items-center gap-1 text-[12px] font-bold text-[#167D2E]">
+                              <IconoCheck size={13} />
+                              <span>Pagado</span>
+                            </span>
                           </div>
                         </div>
-                      ))}
-                    </div>
+                      ) : (
+                        <div className="flex items-start justify-between gap-2 pb-3 mb-3 border-b border-[#E7DED2]">
+                          <div className="min-w-0">
+                            {order.source === 'QR' && order.customerName ? (
+                              <>
+                                <div className="flex items-center gap-2">
+                                  <span className="op-lead text-[#1C1917] truncate">
+                                    {order.customerName}
+                                  </span>
+                                  <span className="op-pill op-neutral">Mesa QR</span>
+                                </div>
+                                <p className="op-small text-[#57534E] mt-1 inline-flex items-center gap-1">
+                                  <IconoPin size={13} />
+                                  <span>
+                                    Mesa {order.tableNumber ?? '—'}
+                                    {order.tableName ? ` · ${order.tableName}` : ''}
+                                  </span>
+                                </p>
+                              </>
+                            ) : (
+                              <>
+                                <div className="flex items-baseline gap-2">
+                                  <span className="op-title text-[#1C1917]">
+                                    Mesa {order.tableNumber ?? '—'}
+                                  </span>
+                                  {order.tableName && (
+                                    <span className="op-small text-[#57534E]">
+                                      {order.tableName}
+                                    </span>
+                                  )}
+                                </div>
+                                {order.customerName && (
+                                  <p className="op-small text-[#57534E] mt-1 inline-flex items-center gap-1">
+                                    <IconoUsuario size={13} />
+                                    <span>{order.customerName}</span>
+                                  </p>
+                                )}
+                              </>
+                            )}
 
-                    <div className="mt-2 op-small text-smoke text-right">
-                      {sourceLabel[order.source] || order.source}
-                    </div>
-                  </div>
-                ))}
+                            {order.paymentMethod && (
+                              <p className="op-micro text-[#706964] mt-1.5 inline-flex items-center gap-1">
+                                <IconoTarjeta size={12} />
+                                <span>
+                                  {order.paymentMethod === 'CASH'
+                                    ? 'Efectivo'
+                                    : order.paymentMethod === 'MP'
+                                    ? 'MercadoPago'
+                                    : order.paymentMethod}
+                                  {order.paymentStatus === 'COMPLETED' ? ' · Pagado' : ''}
+                                </span>
+                              </p>
+                            )}
+                          </div>
+
+                          <span
+                            className={`op-pill shrink-0 ${
+                              order.urgency === 'high'
+                                ? 'op-bad'
+                                : order.urgency === 'medium'
+                                ? 'op-warn'
+                                : 'op-good'
+                            }`}
+                          >
+                            {order.elapsed < 60
+                              ? `${order.elapsed} min`
+                              : `${Math.floor(order.elapsed / 60)}h ${order.elapsed % 60}m`}
+                          </span>
+                        </div>
+                      )}
+
+                      {/* Platillos */}
+                      <div className="space-y-2">
+                        {order.items.map((item) => (
+                          <div
+                            key={item.id}
+                            className="bg-[#F8F2EA] border border-[#E7DED2] rounded-xl p-3"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex-1 min-w-0">
+                                <p className="op-body font-extrabold text-[#1C1917]">
+                                  {item.quantity}× {item.menuItemName}
+                                </p>
+                                {item.variantName && (
+                                  <p className="op-small text-[#57534E]">
+                                    Presentación: {item.variantName}
+                                  </p>
+                                )}
+                                {item.modifiers.length > 0 && (
+                                  <div className="flex flex-wrap gap-1.5 mt-1.5">
+                                    {item.modifiers.map((mod, mi) => (
+                                      <span
+                                        key={mi}
+                                        className="text-[12px] font-bold bg-[#ECF1ED] text-[#2F4A38] border border-[#C6D8CB] px-2 py-0.5 rounded-md"
+                                      >
+                                        {mod.modifierName}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                                {item.specialInstructions && (
+                                  <p className="op-small text-[#8A5A14] font-bold mt-1.5 inline-flex items-center gap-1">
+                                    <IconoAlerta size={14} className="shrink-0" />
+                                    <span>{item.specialInstructions}</span>
+                                  </p>
+                                )}
+                              </div>
+                              <MarkReadyButton
+                                orderId={order.id}
+                                itemId={item.id}
+                                itemName={item.menuItemName}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="mt-2.5 flex items-center justify-between text-[11px] font-semibold text-[#706964]">
+                        <span>
+                          {esOnline ? 'Recoger en cocina' : sourceLabel[order.source] || order.source}
+                        </span>
+                        <span className="font-mono">#{order.id.slice(-5).toUpperCase()}</span>
+                      </div>
+                    </article>
+                  );
+                })}
               </div>
             );
           })}

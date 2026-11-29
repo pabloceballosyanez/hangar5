@@ -1,59 +1,57 @@
-import { redirect } from "next/navigation";
-import { prisma } from "@/lib/prisma";
+import type { Metadata } from "next";
+import { obtenerCatalogoPedir } from "@/lib/catalogo-pedir";
+import { PedirClient } from "@/components/pedir/PedirClient";
 
 export const dynamic = "force-dynamic";
 
-/**
- * /pedir — entrada al menú de pedidos en línea.
- *
- * Antes esto redirigía siempre a /menu/t1, con la mesa escrita a mano.
- * Eso ataba el portal a que existiera una mesa llamada "t1" con su QR
- * activo: si se desactivaba o se borraba, el portal moría en un 404 y
- * no había forma de pedir.
- *
- * Ahora se busca una mesa activa que tenga código QR. Se prefiere la
- * marcada como "para llevar" si existe, y si no, cualquiera activa.
- * Si no hay ninguna, se muestra un aviso claro en lugar de un error.
- */
-export default async function PedirPage() {
-  // Preferimos la mesa de "para llevar": el portal en línea no debe
-  // sentar al cliente en una mesa física que quizá está ocupada.
-  const mesaParaLlevar = await prisma.table.findFirst({
-    where: {
-      isActive: true,
-      qrToken: { not: "" },
-      OR: [
-        { name: { contains: "llevar" } },
-        { location: { contains: "llevar" } },
-      ],
-    },
-    orderBy: { number: "asc" },
-  });
+export const metadata: Metadata = {
+  title: "Pedir para recoger — Hangar 5",
+  description:
+    "Haz tu pedido en línea y recógelo en la barra del Café El Despegue o en la cocina de Hangar 5.",
+};
 
-  if (mesaParaLlevar?.qrToken) {
-    redirect(`/menu/${mesaParaLlevar.qrToken}`);
+export default async function PedirPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ lugar?: string; simularAhora?: string }>;
+}) {
+  const sp = await searchParams;
+  const permiteSimular =
+    process.env.IS_PREVIEW === "true" || process.env.NODE_ENV !== "production";
+
+  let ahora = new Date();
+  let simularValido: string | null = null;
+  if (sp.simularAhora && permiteSimular) {
+    const parsed = new Date(sp.simularAhora);
+    if (!Number.isNaN(parsed.getTime())) {
+      ahora = parsed;
+      simularValido = parsed.toISOString();
+    }
   }
 
-  // Si no hay mesa de para llevar, cualquier mesa activa con QR sirve.
-  const mesaActiva = await prisma.table.findFirst({
-    where: { isActive: true, qrToken: { not: "" } },
-    orderBy: { number: "asc" },
-  });
+  const catalogo = await obtenerCatalogoPedir(sp.lugar ?? null, ahora);
 
-  if (mesaActiva?.qrToken) {
-    redirect(`/menu/${mesaActiva.qrToken}`);
-  }
-
-  // Ninguna mesa disponible: mensaje claro en lugar de un 404.
-  return (
-    <main className="min-h-screen bg-ink text-snow flex items-center justify-center px-6">
-      <div className="max-w-md text-center">
-        <h1 className="text-3xl mb-4">Pedidos en línea</h1>
-        <p className="text-ash leading-relaxed">
-          En este momento no hay servicio de pedidos abierto. Pasa al
-          restaurante y con gusto te atendemos.
-        </p>
+  if (!catalogo) {
+    return (
+      <div className="min-h-screen bg-[#FAF7F2] text-[#1C1917] flex items-center justify-center p-6">
+        <div className="max-w-md text-center bg-[#FFFEFB] border border-[#E7DED2] rounded-2xl p-8">
+          <h1 className="text-xl font-bold mb-2">Pedidos temporalmente no disponibles</h1>
+          <p className="text-sm text-[#57534E]">
+            No encontramos ubicaciones configuradas en este momento.
+          </p>
+        </div>
       </div>
-    </main>
+    );
+  }
+
+  return (
+    <PedirClient
+      catalogoInicial={{
+        ...catalogo,
+        modoPruebaPago: !process.env.MP_ACCESS_TOKEN,
+        esPreview: permiteSimular,
+      }}
+      simularAhora={simularValido}
+    />
   );
 }

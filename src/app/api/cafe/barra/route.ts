@@ -2,21 +2,20 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { crearVentaMostrador } from "@/lib/venta-mostrador";
+import { formatearHoraMexico } from "@/lib/horario-ubicacion";
+import {
+  INCLUDE_MODIFICADORES_COMPLETOS,
+  resolverGruposModificadores,
+} from "@/lib/resolver-modificadores";
 
 export const dynamic = "force-dynamic";
 
 /**
  * GET /api/cafe/barra
  *
- * Todo lo que necesita la barra del Despegue: productos (con sus
- * modificadores), y los pedidos en curso.
- *
- * ── Los modificadores ───────────────────────────────────────────────
- * Antes el endpoint devolvía solo id/nombre/precio, así que el barista
- * no podía pedir "leche de almendra" ni "grande": el cliente lo decía en
- * voz alta y se perdía. Ahora cada producto trae sus grupos con min/max
- * e isRequired, que es lo que la pantalla necesita para validar antes
- * de mandar el pedido.
+ * Productos del Café del Despegue (con grupos heredados + propios activos)
+ * y colas de pedidos en curso.
+ * Blinda contra pedidos `ONLINE` sin pago confirmado.
  */
 export async function GET() {
   const ubicacion = await prisma.ubicacion.findUnique({ where: { clave: "cafe" } });
@@ -38,23 +37,7 @@ export async function GET() {
           basePrice: true,
           category: { select: { name: true, sortOrder: true } },
           variants: { select: { id: true, name: true, priceDelta: true } },
-          menuItemModifierGroups: {
-            select: {
-              modifierGroup: {
-                select: {
-                  id: true,
-                  name: true,
-                  minSelections: true,
-                  maxSelections: true,
-                  isRequired: true,
-                  modifiers: {
-                    select: { id: true, name: true, priceDelta: true },
-                    orderBy: { name: "asc" },
-                  },
-                },
-              },
-            },
-          },
+          ...INCLUDE_MODIFICADORES_COMPLETOS,
         },
         orderBy: [{ category: { sortOrder: "asc" } }, { name: "asc" }],
       })
@@ -65,6 +48,13 @@ export async function GET() {
       ubicacionId: ubicacion.id,
       status: { in: ["IN_KITCHEN", "PLACED", "READY"] },
       entregadoAt: null,
+      NOT: {
+        AND: [
+          { source: "ONLINE" },
+          { paidAt: null },
+          { payments: { none: { status: "COMPLETED" } } },
+        ],
+      },
     },
     include: {
       orderItems: {
@@ -77,21 +67,37 @@ export async function GET() {
     take: 60,
   });
 
+  const now = Date.now();
+
   const serializarPedido = (p: (typeof pedidos)[number]) => {
-    const pagado = p.payments.some((x) => x.status === "COMPLETED");
+    const pagado = Boolean(p.paidAt) || p.payments.some((x) => x.status === "COMPLETED");
     const aCuenta = p.payments.some((x) => x.method === "ON_ACCOUNT");
+    const refTiempo = p.paidAt ?? p.createdAt;
+    const minutosParaRecogida = p.recogidaAt
+      ? Math.round((new Date(p.recogidaAt).getTime() - now) / 60000)
+      : null;
+
     return {
       id: p.id,
       nombre: p.customerName || "Sin nombre",
       codigo: p.codigoRecogida,
       estado: p.status === "READY" ? "LISTO" : "PREPARANDO",
-      minutos: Math.floor((Date.now() - new Date(p.createdAt).getTime()) / 60000),
+      minutos: Math.floor((now - new Date(refTiempo).getTime()) / 60000),
       total: p.total / 100,
-      origen: p.source === "MOSTRADOR" ? "Despegue" : p.table ? "QR" : "En línea",
+      source: p.source,
+      origen:
+        p.source === "ONLINE"
+          ? "En línea"
+          : p.source === "MOSTRADOR"
+          ? "Despegue"
+          : p.table
+          ? "QR"
+          : "En línea",
+      recogidaTipo: p.recogidaTipo,
+      recogidaAt: p.recogidaAt,
+      recogidaHoraMX: formatearHoraMexico(p.recogidaAt),
+      minutosParaRecogida,
       notaLibre: p.notes,
-      // Regla de negocio: al huésped se le fía, así que "a cuenta"
-      // cuenta como cobrado. Un pedido sin pago ni cuenta no debería
-      // existir en esta lista — ver la regla en crearVentaMostrador.
       pagado: pagado || aCuenta,
       aCuenta,
       items: p.orderItems.map((i) => ({
@@ -107,25 +113,28 @@ export async function GET() {
 
   return NextResponse.json({
     ubicacionId: ubicacion.id,
-    productos: items.map((i) => ({
-      id: i.id,
-      nombre: i.name,
-      precio: i.basePrice,
-      categoria: i.category?.name ?? "",
-      variantes: i.variants.map((v) => ({ id: v.id, nombre: v.name, delta: v.priceDelta })),
-      grupos: i.menuItemModifierGroups.map((rel) => ({
-        id: rel.modifierGroup.id,
-        nombre: rel.modifierGroup.name,
-        min: rel.modifierGroup.minSelections,
-        max: rel.modifierGroup.maxSelections,
-        obligatorio: rel.modifierGroup.isRequired,
-        opciones: rel.modifierGroup.modifiers.map((m) => ({
-          id: m.id,
-          nombre: m.name,
-          delta: m.priceDelta,
+    productos: items.map((i) => {
+      const grupos = resolverGruposModificadores(i);
+      return {
+        id: i.id,
+        nombre: i.name,
+        precio: i.basePrice,
+        categoria: i.category?.name ?? "",
+        variantes: i.variants.map((v) => ({ id: v.id, nombre: v.name, delta: v.priceDelta })),
+        grupos: grupos.map((g) => ({
+          id: g.id,
+          nombre: g.name,
+          min: g.minSelections,
+          max: g.maxSelections,
+          obligatorio: g.isRequired,
+          opciones: g.modifiers.map((m) => ({
+            id: m.id,
+            nombre: m.name,
+            delta: m.priceDelta,
+          })),
         })),
-      })),
-    })),
+      };
+    }),
     preparando: pedidos.filter((p) => p.status !== "READY").map(serializarPedido),
     listos: pedidos.filter((p) => p.status === "READY").map(serializarPedido),
   });
@@ -164,10 +173,6 @@ export async function POST(req: NextRequest) {
   }
 
   const d = parseo.data;
-
-  /* Si el barista eligió un cliente del Hangar, se usa su nombre y su
-     correo aunque no los haya tecleado: es la misma persona y así la
-     venta queda en su cuenta sin duplicar clientes. */
   let nombre = d.clienteNombre.trim();
   let email = d.clienteEmail?.trim() || null;
 

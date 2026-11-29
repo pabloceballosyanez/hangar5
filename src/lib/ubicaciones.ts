@@ -30,11 +30,29 @@ export interface UbicacionBasica {
  */
 export async function asegurarUbicaciones(): Promise<UbicacionBasica[]> {
   const base = [
-    { clave: CLAVE_RESTAURANTE, nombre: "Restaurante", orden: 0 },
-    { clave: CLAVE_CAFE, nombre: "Café del Despegue", orden: 1 },
+    {
+      clave: CLAVE_RESTAURANTE,
+      nombre: "Restaurante",
+      orden: 0,
+      diasApertura: "0,1,2,3,4,5,6",
+      horaAperturaMin: 540,  // 09:00
+      horaCierreMin: 1200,   // 20:00
+      prepMinutos: 20,
+    },
+    {
+      clave: CLAVE_CAFE,
+      nombre: "Café del Despegue",
+      orden: 1,
+      diasApertura: "0,1,2,3,4,5,6",
+      horaAperturaMin: 540,  // 09:00
+      horaCierreMin: 1200,   // 20:00
+      prepMinutos: 5,
+    },
   ];
 
   for (const u of base) {
+    /* En update solo se tocan nombre/orden/activa para NO pisar horarios ni
+       días configurados por Pablo en producción. */
     await prisma.ubicacion.upsert({
       where: { clave: u.clave },
       update: { nombre: u.nombre, orden: u.orden, activa: true },

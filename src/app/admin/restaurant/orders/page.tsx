@@ -13,6 +13,7 @@ function formatPrice(pesos: number): string {
 
 const statusColors: Record<string, string> = {
   DRAFT: "bg-[var(--color-adp-papel-3)] text-[var(--color-adp-tinta)] border-[var(--color-adp-borde-2)]",
+  PENDING_PAYMENT: "bg-[var(--color-adp-atencion)] text-white border-[var(--color-adp-atencion)]",
   AWAITING_PAYMENT: "bg-[var(--color-adp-atencion)] text-white border-[var(--color-adp-atencion)]",
   PLACED: "bg-[var(--color-adp-info)] text-white border-[var(--color-adp-info)]",
   IN_KITCHEN: "bg-[var(--color-adp-atencion)] text-white border-[var(--color-adp-atencion)]",
@@ -24,6 +25,7 @@ const statusColors: Record<string, string> = {
 
 const statusLabel: Record<string, string> = {
   DRAFT: "Borrador",
+  PENDING_PAYMENT: "Esperando pago",
   AWAITING_PAYMENT: "Pendiente de pago",
   PLACED: "Recibida",
   IN_KITCHEN: "En cocina",
@@ -42,6 +44,7 @@ const sourceLabel: Record<string, string> = {
   QR: "QR",
   ADMIN: "Admin",
   MOSTRADOR: "Despegue",
+  ONLINE: "En línea",
   TEST: "Prueba",
 };
 
@@ -53,6 +56,7 @@ const sourceLabel: Record<string, string> = {
    Ahora se muestran separadas. */
 const prepLabel: Record<string, string> = {
   DRAFT: "Borrador",
+  PENDING_PAYMENT: "Esperando pago",
   AWAITING_PAYMENT: "Sin pagar",
   PLACED: "Recibida",
   IN_KITCHEN: "En preparación",
@@ -68,6 +72,7 @@ const prepLabel: Record<string, string> = {
 
 const prepColors: Record<string, string> = {
   DRAFT: "bg-[var(--color-adp-papel-3)] text-[var(--color-adp-tinta-2)] border-[var(--color-adp-borde-2)]",
+  PENDING_PAYMENT: "bg-[var(--color-adp-papel-3)] text-[var(--color-adp-tinta-2)] border-[var(--color-adp-borde-2)]",
   AWAITING_PAYMENT: "bg-[var(--color-adp-atencion)] text-white border-[var(--color-adp-atencion)]",
   PLACED: "bg-[var(--color-adp-info)] text-white border-[var(--color-adp-info)]",
   IN_KITCHEN: "bg-[var(--color-adp-atencion)] text-white border-[var(--color-adp-atencion)]",
@@ -141,6 +146,8 @@ interface Order {
     customer: { id: string; name: string; hasCredit: boolean } | null;
   } | null;
   table: { number: string; name: string | null } | null;
+  ubicacion?: { clave: string; nombre: string } | null;
+  codigoRecogida?: string | null;
   customerName: string | null;
   source: string;
   status: string;
@@ -348,11 +355,19 @@ export default function OrdersPage() {
                           null;
                         const esWalkIn = order.serviceSession?.type === "WALKIN";
                         const esTab = order.serviceSession?.type === "TAB";
+                        const esOnline = order.source === "ONLINE";
 
                         return (
                           <div>
                             <span className="font-bold text-[var(--color-adp-tinta)]">
-                              {mesa || (esWalkIn ? "Walk-in" : esTab ? "Cliente" : "—")}
+                              {mesa ||
+                                (esOnline
+                                  ? `En línea${order.codigoRecogida ? ` · ${order.codigoRecogida}` : ""}`
+                                  : esWalkIn
+                                  ? "Walk-in"
+                                  : esTab
+                                  ? "Cliente"
+                                  : "—")}
                             </span>
                             {mesaNombre && (
                               <span className="text-xs text-[var(--color-adp-tinta-2)] ml-1">· {mesaNombre}</span>

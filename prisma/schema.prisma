@@ -381,6 +381,19 @@ model Ubicacion {
   nombre    String              // "Restaurante" | "Café del Despegue"
   activa    Boolean  @default(true)
   orden     Int      @default(0) // para ordenar en listas
+
+  /* Horario y días de apertura en America/Mexico_City.
+     diasApertura usa el día de la semana de JS (0=domingo .. 6=sábado):
+       · default: "0,1,2,3,4,5,6" (todos los días) · 9:00–20:00 (540–1200) · prep 20 min */
+  diasApertura          String    @default("0,1,2,3,4,5,6")
+  horaAperturaMin       Int       @default(540)
+  horaCierreMin         Int       @default(1200)
+  prepMinutos           Int       @default(20)
+  pedidosOnlinePausados Boolean   @default(false)
+  pausaMotivo           String?
+  pausadoHasta          DateTime?
+  pausadoElDia          String?   // "YYYY-MM-DD" en America/Mexico_City
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -396,13 +409,18 @@ model Ubicacion {
    restaurante (así los 63 platillos actuales siguen funcionando
    sin tocarlos uno por uno). */
 model MenuItemUbicacion {
-  id         String   @id @default(cuid())
-  menuItemId String
-  menuItem   MenuItem @relation(fields: [menuItemId], references: [id], onDelete: Cascade)
-  ubicacionId String
-  ubicacion  Ubicacion @relation(fields: [ubicacionId], references: [id], onDelete: Cascade)
-  disponible Boolean  @default(true)
-  createdAt  DateTime @default(now())
+  id            String    @id @default(cuid())
+  menuItemId    String
+  menuItem      MenuItem  @relation(fields: [menuItemId], references: [id], onDelete: Cascade)
+  ubicacionId   String
+  ubicacion     Ubicacion @relation(fields: [ubicacionId], references: [id], onDelete: Cascade)
+  disponible    Boolean   @default(true)
+  /* Agotado manual por ubicación (separado de `disponible`, para no borrar
+     el catálogo del punto). Si `agotadoFecha` es de un día anterior en CDMX,
+     se considera disponible al día siguiente automáticamente. */
+  agotadoManual Boolean   @default(false)
+  agotadoFecha  String?   // "YYYY-MM-DD" en America/Mexico_City
+  createdAt     DateTime  @default(now())
 
   @@unique([menuItemId, ubicacionId])
   @@index([ubicacionId, disponible])
@@ -587,6 +605,12 @@ model Order {
      pagó: sin esto, cualquiera podría decir "vengo por el pedido de
      Juan" y llevárselo. */
   codigoRecogida    String?             @unique
+
+  /* Horario de recogida para pedidos en línea (source = "ONLINE").
+     recogidaTipo: "AHORA" | "PROGRAMADA" (null en órdenes de mesa/mostrador).
+     recogidaAt:   instante prometido de entrega en UTC. */
+  recogidaTipo      String?
+  recogidaAt        DateTime?
 
   createdAt         DateTime            @default(now())
   updatedAt         DateTime            @updatedAt

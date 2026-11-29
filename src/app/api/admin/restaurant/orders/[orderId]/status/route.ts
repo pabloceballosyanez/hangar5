@@ -40,6 +40,7 @@ async function autorizarCancelacion(clave: string | undefined): Promise<boolean>
 // Valid status transitions
 const TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
   DRAFT: ["PLACED", "CANCELLED"],
+  PENDING_PAYMENT: ["IN_KITCHEN", "CANCELLED"],
   AWAITING_PAYMENT: ["IN_KITCHEN", "CANCELLED"],
   PLACED: ["IN_KITCHEN", "CANCELLED"],
   IN_KITCHEN: ["READY", "CANCELLED"],

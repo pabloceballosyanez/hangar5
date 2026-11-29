@@ -7,7 +7,7 @@ export const metadata: Metadata = {
 
 export default function KDSLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="min-h-screen bg-gray-900 text-white">
+    <div className="min-h-screen bg-ink text-snow">
       {children}
     </div>
   );

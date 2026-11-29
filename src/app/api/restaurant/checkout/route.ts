@@ -3,36 +3,35 @@ import { MercadoPagoConfig, Preference } from "mercadopago";
 import { prisma } from "@/lib/prisma";
 import { getCustomerSession } from "@/lib/auth";
 import { createOrderFromCart } from "@/lib/create-order";
-import { calcularCarrito, aItemsMercadoPago, type CartItemInput } from "@/lib/calcular-carrito";
+import {
+  calcularCarrito,
+  aItemsMercadoPago,
+  ErrorCarrito,
+  type CartItemInput,
+} from "@/lib/calcular-carrito";
 import { generarCodigoUnico } from "@/lib/codigo-recogida";
+import {
+  estadoUbicacionOnline,
+  validarHoraRecogida,
+} from "@/lib/horario-ubicacion";
 
 export const dynamic = "force-dynamic";
 
 /**
  * POST /api/restaurant/checkout
  *
- * Checkout por QR. Dos caminos:
+ * Soporta dos flujos:
+ *   1. Pedidos en línea para recoger (`source = "ONLINE"`, `tableId = null`):
+ *      - Valida horario + días + pausa en `America/Mexico_City`.
+ *      - Valida hora de recogida (`recogidaTipo: "AHORA" | "PROGRAMADA"`, `recogidaHora?: "HH:MM"`).
+ *      - Valida disponibilidad en ubicación, agotado manual y modificadores obligatorios.
+ *      - Exige `customerName` (para cantar el pedido al entregar).
+ *      - Crea la orden en `PENDING_PAYMENT` (INVISIBLE en `/kds` y `/cafe` hasta confirmar pago).
+ *      - Requiere `MP_ACCESS_TOKEN` y redirige a MercadoPago con `back_urls` a `/pedir/confirmacion`.
+ *        Sin `MP_ACCESS_TOKEN`, rechaza con 503 (en producción no existe pasarela simulada).
  *
- *   paymentMethod = "account" → se cobra a la cuenta del cliente. La orden
- *                               se crea al momento y queda confirmada.
- *
- *   paymentMethod = "card"    → se crea la orden en estado PENDING_PAYMENT
- *                               ANTES de mandar al cliente a MercadoPago.
- *                               Así, si el pago falla o el webhook no llega,
- *                               el pedido ya existe y se puede rastrear.
- *
- * ── Lo que se arregló aquí ────────────────────────────────────────────
- * 1. Los links de regreso de MercadoPago no llevaban el número de orden:
- *    el cliente pagaba y volvía a una pantalla sin folio ni forma de
- *    seguir su pedido. Ahora los tres links lo llevan.
- *
- * 2. El cobro usaba solo el precio base, ignorando variantes y extras.
- *    Se cobraba de menos en cada pedido con modificadores. Ahora el
- *    precio sale de calcularCarrito(), la misma función que arma la
- *    orden: lo que se cobra y lo que se guarda no pueden diferir.
- *
- * 3. La orden solo nacía en el webhook. Si el webhook fallaba, el
- *    cliente había pagado y no existía pedido. Ahora nace antes.
+ *   2. Pedidos por QR en mesa (`source = "QR"`, `tableId` requerido):
+ *      - Mantiene compatibilidad total con `/menu/[qrToken]/checkout`.
  */
 export async function POST(req: NextRequest) {
   try {
@@ -46,8 +45,12 @@ export async function POST(req: NextRequest) {
       notes,
       paymentMethod = "card",
       ubicacion: claveUbicacion = "restaurante",
+      source: sourceRaw,
+      recogidaTipo = "AHORA",
+      recogidaHora = null,
+      simularAhora = null,
     } = body as {
-      tableId?: string;
+      tableId?: string | null;
       items?: CartItemInput[];
       customerName?: string | null;
       customerEmail?: string | null;
@@ -55,36 +58,124 @@ export async function POST(req: NextRequest) {
       notes?: string | null;
       paymentMethod?: string;
       ubicacion?: string;
+      source?: string;
+      recogidaTipo?: "AHORA" | "PROGRAMADA";
+      recogidaHora?: string | null;
+      simularAhora?: string | null;
     };
 
-    if (!tableId || !items || !Array.isArray(items) || items.length === 0) {
+    const esOnline = sourceRaw === "ONLINE" || (!tableId && Boolean(claveUbicacion));
+    const source = esOnline ? "ONLINE" : "QR";
+
+    if (!items || !Array.isArray(items) || items.length === 0) {
+      return NextResponse.json({ error: "El carrito está vacío." }, { status: 400 });
+    }
+
+    if (!esOnline && !tableId) {
       return NextResponse.json({ error: "tableId y items[] requeridos" }, { status: 400 });
     }
 
-    // A qué punto de venta va el pedido. Si la clave no existe, se
-    // asume restaurante: es donde estaban todos los pedidos antes.
     const ubicacion = await prisma.ubicacion.findUnique({
-      where: { clave: claveUbicacion },
-      select: { id: true },
+      where: { clave: claveUbicacion.toLowerCase() },
     });
 
-    const table = await prisma.table.findUnique({ where: { id: tableId } });
-    if (!table || !table.isActive) {
-      return NextResponse.json({ error: "Mesa no encontrada" }, { status: 404 });
+    if (!ubicacion || !ubicacion.activa) {
+      return NextResponse.json(
+        { error: `Punto de recogida "${claveUbicacion}" no disponible.` },
+        { status: 404 }
+      );
     }
 
-    // Valida platillos, variantes, extras y calcula el total real.
-    // Si algo ya no está disponible, responde con un mensaje claro
-    // en lugar de reventar con un 500.
+    // Fecha de referencia (solo permite simularAhora en preview/dev para pruebas)
+    let ahora = new Date();
+    const permiteSimular =
+      process.env.IS_PREVIEW === "true" || process.env.NODE_ENV !== "production";
+    if (simularAhora && permiteSimular) {
+      const parsed = new Date(simularAhora);
+      if (!Number.isNaN(parsed.getTime())) ahora = parsed;
+    }
+
+    let recogidaAt: Date | null = null;
+    let recogidaTipoFinal: "AHORA" | "PROGRAMADA" | null = null;
+
+    // ── Validaciones exclusivas de pedidos en línea (`/pedir`) ────────────
+    if (esOnline) {
+      const nombreLimpio = (customerName || "").trim();
+      if (!nombreLimpio) {
+        return NextResponse.json(
+          { code: "NOMBRE_REQUERIDO", error: "Escribe el nombre de quien recoge el pedido." },
+          { status: 400 }
+        );
+      }
+
+      // 1. Horario, días de apertura y pausa manual en America/Mexico_City
+      const estado = estadoUbicacionOnline(ubicacion, ahora);
+      if (!estado.abierto) {
+        return NextResponse.json(
+          {
+            code: estado.motivo === "PAUSADO" ? "UBICACION_PAUSADA" : "CERRADO_HORARIO",
+            motivo: estado.motivo,
+            error: estado.mensaje,
+            proximoAviso: estado.proximoAviso,
+          },
+          { status: 409 }
+        );
+      }
+
+      // 2. Hora de recogida ("AHORA" o "PROGRAMADA" con HH:MM)
+      const tipoNorm: "AHORA" | "PROGRAMADA" =
+        recogidaTipo === "PROGRAMADA" ? "PROGRAMADA" : "AHORA";
+      const validHora = validarHoraRecogida(ubicacion, tipoNorm, recogidaHora, ahora);
+      if (!validHora.ok) {
+        return NextResponse.json(
+          {
+            code: "HORA_INVALIDA",
+            subcode: validHora.code,
+            error: validHora.mensaje,
+            sugeridaHHMM: validHora.sugeridaHHMM ?? null,
+          },
+          { status: 409 }
+        );
+      }
+
+      recogidaTipoFinal = validHora.recogidaTipo;
+      recogidaAt = validHora.recogidaAt;
+    }
+
+    // ── Validación de mesa solo para flujo QR ─────────────────────────────
+    let table: { id: string; qrToken: string; name: string | null; number: string; location: string | null; isActive: boolean } | null = null;
+    if (!esOnline && tableId) {
+      table = await prisma.table.findUnique({ where: { id: tableId } });
+      if (!table || !table.isActive) {
+        return NextResponse.json({ error: "Mesa no encontrada" }, { status: 404 });
+      }
+    }
+
+    // ── Cálculo y validación estricta de carrito (precios + agotados + obligatorios) ─
     let carrito;
     try {
-      carrito = await calcularCarrito(items);
+      carrito = await calcularCarrito(items, {
+        ubicacionId: esOnline ? ubicacion.id : null,
+        validarModificadores: true,
+        ahora,
+      });
     } catch (e) {
+      if (e instanceof ErrorCarrito) {
+        return NextResponse.json(
+          {
+            code: e.code,
+            error: e.message,
+            afectados: e.afectados,
+            detalle: e.detalle,
+          },
+          { status: e.status }
+        );
+      }
       const mensaje = e instanceof Error ? e.message : "No pudimos calcular tu pedido";
       return NextResponse.json({ error: mensaje }, { status: 400 });
     }
 
-    // Resolve customer
+    // Resolver cliente si tiene sesión o correo
     let customerId: string | null = null;
     const custSession = getCustomerSession(req);
     if (custSession) {
@@ -94,7 +185,7 @@ export async function POST(req: NextRequest) {
       if (existing) customerId = existing.id;
     }
 
-    // ── Pay on account (customer credit) ──────────────────────────────────
+    // ── Pago a cuenta (solo si el cliente tiene crédito activo) ───────────
     if (paymentMethod === "account" && customerId) {
       const customer = await prisma.customer.findUnique({ where: { id: customerId } });
       if (!customer?.hasCredit) {
@@ -104,46 +195,68 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const order = await createOrderFromCart({
-        tableId,
-        items,
-        customerName: (customerName || customer.name) ?? null,
-        customerEmail: (customerEmail || customer.email) ?? null,
-        customerPhone: customerPhone ?? null,
-        notes: notes ?? null,
-        source: "QR",
-        customerId,
-        paymentMethod: "ON_ACCOUNT",
-        ubicacionId: ubicacion?.id ?? null,
-      });
+      if (!esOnline && table) {
+        const order = await createOrderFromCart({
+          tableId: table.id,
+          items,
+          customerName: (customerName || customer.name) ?? null,
+          customerEmail: (customerEmail || customer.email) ?? null,
+          customerPhone: customerPhone ?? null,
+          notes: notes ?? null,
+          source: "QR",
+          customerId,
+          paymentMethod: "ON_ACCOUNT",
+          ubicacionId: ubicacion.id,
+        });
 
-      return NextResponse.json({
-        mode: "account",
-        confirmed: true,
-        orderId: order!.id,
-        redirectUrl: `/menu/${table.qrToken}/confirmation?orderId=${order!.id}&status=approved`,
-      });
+        return NextResponse.json({
+          mode: "account",
+          confirmed: true,
+          orderId: order!.id,
+          redirectUrl: `/menu/${table.qrToken}/confirmation?orderId=${order!.id}&status=approved`,
+        });
+      }
     }
 
-    // ── MercadoPago card payment ──────────────────────────────────────────
-    const baseUrl = process.env.NEXT_PUBLIC_URL || "http://localhost:3000";
+    // ── Verificar MP_ACCESS_TOKEN antes de crear orden ONLINE ────────────
+    // En producción NO existe simulador de pago (/pedir/pago-prueba fue retirado).
+    if (esOnline && !process.env.MP_ACCESS_TOKEN) {
+      return NextResponse.json(
+        {
+          code: "PASARELA_NO_CONFIGURADA",
+          error:
+            "El pago en línea con MercadoPago no está disponible temporalmente. Intenta más tarde o pasa directamente al restaurante.",
+        },
+        { status: 503 }
+      );
+    }
 
-    const cartMetadata = JSON.stringify({
-      type: "qr_order",
-      tableId,
-      qrToken: table.qrToken,
-      items,
-      customerName,
-      customerEmail,
-      customerPhone,
-      notes,
-      source: "QR",
+    // ── Crear orden PENDING_PAYMENT antes de ir a pasarela ────────────────
+    // Regla dura de Pablo: la orden NO entra al KDS ni a /cafe hasta que el
+    // pago quede confirmado por el webhook de MercadoPago.
+    const ordenPendiente = await crearOrdenPendiente({
+      tableId: table?.id ?? null,
+      source,
+      customerName: customerName?.trim() || null,
+      customerEmail: customerEmail?.trim() || null,
+      customerPhone: customerPhone?.trim() || null,
+      notes: notes?.trim() || null,
+      customerId,
+      carrito,
+      ubicacionId: ubicacion.id,
+      recogidaTipo: recogidaTipoFinal,
+      recogidaAt,
     });
 
-    // Test mode (no MP token): no hay pasarela real, se aprueba al momento.
+    const requestOrigin = req.nextUrl.origin;
+    const baseUrl = process.env.NEXT_PUBLIC_APP_URL || process.env.NEXT_PUBLIC_URL || requestOrigin || "http://localhost:3000";
+
+    // ── Sin MP_ACCESS_TOKEN (solo flujo QR heredado en dev) ──────────────
     if (!process.env.MP_ACCESS_TOKEN) {
+
+      // Flujo QR heredado
       const order = await createOrderFromCart({
-        tableId,
+        tableId: table!.id,
         items,
         customerName: customerName ?? null,
         customerEmail: customerEmail ?? null,
@@ -152,63 +265,50 @@ export async function POST(req: NextRequest) {
         source: "QR",
         customerId,
         paymentMethod: "MP",
-        ubicacionId: ubicacion?.id ?? null,
+        ubicacionId: ubicacion.id,
       });
 
       return NextResponse.json({
         preferenceId: "test_pref",
-        initPoint: `${baseUrl}/menu/${table.qrToken}/confirmation?orderId=${order!.id}&status=approved`,
+        initPoint: `${baseUrl}/menu/${table!.qrToken}/confirmation?orderId=${order!.id}&status=approved`,
         testMode: true,
         orderId: order!.id,
       });
     }
 
     // ── MercadoPago real ──────────────────────────────────────────────────
-    //
-    // La orden se crea ANTES de mandar al cliente a pagar, en estado
-    // PENDING_PAYMENT. Así tenemos un id desde el primer momento:
-    //   · los links de regreso pueden llevarlo y el cliente ve su folio
-    //   · si abandona el pago, el pedido queda registrado como pendiente
-    //   · si el webhook falla, el pedido existe igual
-    // El webhook se encarga después de pasarlo a IN_KITCHEN.
-    const ordenPendiente = await crearOrdenPendiente({
-      tableId,
-      items,
-      customerName,
-      customerEmail,
-      customerPhone,
-      notes,
-      customerId,
-      carrito,
-      ubicacionId: ubicacion?.id ?? null,
-    });
-
     const client = new MercadoPagoConfig({ accessToken: process.env.MP_ACCESS_TOKEN });
     const preferenceApi = new Preference(client);
-
     const mpItems = aItemsMercadoPago(carrito);
+
+    const backUrls = esOnline
+      ? {
+          success: `${baseUrl}/pedir/confirmacion?orderId=${ordenPendiente.id}&status=approved`,
+          failure: `${baseUrl}/pedir/confirmacion?orderId=${ordenPendiente.id}&status=rejected`,
+          pending: `${baseUrl}/pedir/confirmacion?orderId=${ordenPendiente.id}&status=pending`,
+        }
+      : {
+          success: `${baseUrl}/menu/${table!.qrToken}/confirmation?orderId=${ordenPendiente.id}&status=approved`,
+          failure: `${baseUrl}/menu/${table!.qrToken}/confirmation?orderId=${ordenPendiente.id}&status=rejected`,
+          pending: `${baseUrl}/menu/${table!.qrToken}/confirmation?orderId=${ordenPendiente.id}&status=pending`,
+        };
 
     const result = await preferenceApi.create({
       body: {
         items: mpItems,
         payer: customerEmail ? { name: customerName || "", email: customerEmail } : undefined,
-        back_urls: {
-          success: `${baseUrl}/menu/${table.qrToken}/confirmation?orderId=${ordenPendiente.id}&status=approved`,
-          failure: `${baseUrl}/menu/${table.qrToken}/confirmation?orderId=${ordenPendiente.id}&status=rejected`,
-          pending: `${baseUrl}/menu/${table.qrToken}/confirmation?orderId=${ordenPendiente.id}&status=pending`,
-        },
+        back_urls: backUrls,
         auto_return: "approved",
         notification_url: `${baseUrl}/api/restaurant/webhook`,
-        // El id de la orden viaja en external_reference. El webhook lo usa
-        // para encontrar SU pedido — antes adivinaba por mesa y hora, y con
-        // dos clientes en la misma mesa en 10 minutos perdía el segundo.
         external_reference: ordenPendiente.id,
-        metadata: { orderId: ordenPendiente.id, cartData: cartMetadata.substring(0, 5000) },
+        metadata: {
+          orderId: ordenPendiente.id,
+          source,
+          ubicacion: ubicacion.clave,
+        },
       },
     });
 
-    // Guardamos la referencia de la preferencia en el pago para poder
-    // reconciliar después si el webhook no llega.
     await prisma.payment.updateMany({
       where: { orderId: ordenPendiente.id, status: "PENDING" },
       data: { mpPreferenceId: result.id ?? null },
@@ -218,6 +318,8 @@ export async function POST(req: NextRequest) {
       preferenceId: result.id!,
       initPoint: result.init_point!,
       orderId: ordenPendiente.id,
+      codigoRecogida: ordenPendiente.codigoRecogida,
+      status: ordenPendiente.status,
     });
   } catch (err) {
     console.error("[POST /api/restaurant/checkout]", err);
@@ -225,36 +327,48 @@ export async function POST(req: NextRequest) {
   }
 }
 
-/**
- * Crea la orden con sus líneas y su pago pendiente, sin descontar
- * inventario todavía: el inventario se descuenta cuando el pago se
- * confirma, en el webhook.
- */
 async function crearOrdenPendiente(args: {
-  tableId: string;
-  items: CartItemInput[];
+  tableId: string | null;
+  source: "ONLINE" | "QR";
   customerName?: string | null;
   customerEmail?: string | null;
   customerPhone?: string | null;
   notes?: string | null;
   customerId: string | null;
   carrito: Awaited<ReturnType<typeof calcularCarrito>>;
-  ubicacionId: string | null;
+  ubicacionId: string;
+  recogidaTipo: "AHORA" | "PROGRAMADA" | null;
+  recogidaAt: Date | null;
 }) {
-  const { tableId, customerName, customerEmail, customerPhone, notes, customerId, carrito, ubicacionId } = args;
+  const {
+    tableId,
+    source,
+    customerName,
+    customerEmail,
+    customerPhone,
+    notes,
+    customerId,
+    carrito,
+    ubicacionId,
+    recogidaTipo,
+    recogidaAt,
+  } = args;
 
   const codigoRecogida = await generarCodigoUnico().catch(() => null);
 
-  const tableInfo = await prisma.table.findUnique({ where: { id: tableId } });
-  const deliveryNote = tableInfo
-    ? `📍 ${tableInfo.name || "Mesa " + tableInfo.number}${tableInfo.location ? " · " + tableInfo.location : ""}`
-    : null;
+  let deliveryNote: string | null = null;
+  if (tableId) {
+    const tableInfo = await prisma.table.findUnique({ where: { id: tableId } });
+    if (tableInfo) {
+      deliveryNote = `Mesa ${tableInfo.name || tableInfo.number}${tableInfo.location ? " · " + tableInfo.location : ""}`;
+    }
+  }
 
   return prisma.$transaction(async (tx) => {
     const orden = await tx.order.create({
       data: {
         tableId,
-        source: "QR",
+        source,
         customerName: customerName || null,
         customerEmail: customerEmail || null,
         customerPhone: customerPhone || null,
@@ -262,6 +376,8 @@ async function crearOrdenPendiente(args: {
         status: "PENDING_PAYMENT",
         ubicacionId,
         codigoRecogida,
+        recogidaTipo,
+        recogidaAt,
         subtotal: carrito.subtotal,
         tax: carrito.tax,
         total: carrito.total,

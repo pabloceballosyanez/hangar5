@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { IconoBolsa, IconoReloj } from '@/components/pedir/IconosPedir';
 
 /**
  * Barra del Café del Despegue.
@@ -35,6 +36,10 @@ interface Pedido {
   id: string; nombre: string; codigo: string | null;
   estado: 'PREPARANDO' | 'LISTO';
   minutos: number; total: number; origen: string;
+  source?: string;
+  recogidaTipo?: string | null;
+  recogidaHoraMX?: string | null;
+  minutosParaRecogida?: number | null;
   notaLibre: string | null; pagado: boolean; aCuenta: boolean;
   items: ItemPedido[];
 }
@@ -577,44 +582,104 @@ function Cola({
       {pedidos.length === 0 ? (
         <p className="op-body text-smoke bg-ink-2 rounded-xl px-4 py-5 text-center">{vacio}</p>
       ) : (
-        <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-2">
-          {pedidos.map((p) => (
-            <div key={p.id}
-              className={`bg-ink-2 rounded-xl p-3 border ${destacado ? 'border-good/40' : 'border-hair'}`}>
-              <div className="flex justify-between items-start mb-1.5">
-                <div className="min-w-0">
-                  <p className="op-body font-medium truncate">{p.nombre}</p>
-                  <p className="op-micro text-smoke">
-                    {p.origen}
-                    {p.codigo && <span className="font-mono text-brass"> · {p.codigo}</span>}
-                    {p.aCuenta && <span className="text-warn"> · a cuenta</span>}
-                  </p>
-                </div>
-                <span className={`op-micro shrink-0 ml-2 ${p.minutos >= 8 ? 'text-warn' : 'text-smoke'}`}>
-                  {p.minutos}′
-                </span>
-              </div>
-              <ul className="op-small space-y-0.5 mb-2">
-                {p.items.map((i) => (
-                  <li key={i.id}>
-                    <span className="text-brass">{i.cantidad}×</span> {i.nombre}
-                    {i.variante && <span className="text-smoke"> ({i.variante})</span>}
-                    {i.extras.length > 0 && (
-                      <span className="text-smoke"> + {i.extras.join(', ')}</span>
+        <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-2.5">
+          {pedidos.map((p) => {
+            const esOnline = p.source === 'ONLINE' || p.origen === 'En línea';
+            const badgeRecogida =
+              p.recogidaTipo === 'PROGRAMADA' && typeof p.minutosParaRecogida === 'number'
+                ? p.minutosParaRecogida <= 0
+                  ? 'bg-[#B3261E] text-white'
+                  : p.minutosParaRecogida <= 10
+                  ? 'bg-[#A35C00] text-white'
+                  : 'bg-[#F4EFE8] text-[#2A2622] border border-[#D9CFC0]'
+                : 'bg-[#ECF1ED] text-[#2F4A38] border border-[#C6D8CB]';
+
+            return (
+              <div
+                key={p.id}
+                className={`bg-[#FFFEFB] rounded-xl p-3.5 border ${
+                  esOnline
+                    ? 'border-[#3A5A44] border-l-[5px] border-l-[#3A5A44]'
+                    : destacado
+                    ? 'border-good/50 border-l-[4px] border-l-[#167D2E]'
+                    : 'border-hair'
+                }`}
+              >
+                {esOnline ? (
+                  <div className="mb-2.5 pb-2 border-b border-[#E7DED2] space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#3A5A44] text-white text-[10px] font-extrabold uppercase tracking-wider">
+                        <IconoBolsa size={11} />
+                        <span>PEDIDO EN LÍNEA</span>
+                      </span>
+                      {p.codigo && (
+                        <span className="px-2 py-0.5 rounded-md bg-[#F4EFE8] border-2 border-[#3A5A44] font-mono text-[16px] font-extrabold tracking-[0.14em] text-[#1C1917] leading-none">
+                          {p.codigo}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <p className="text-[20px] font-extrabold text-[#1C1917] leading-tight truncate">
+                        {p.nombre}
+                      </p>
+                      <span className={`op-micro shrink-0 ${p.minutos >= 8 ? 'text-[#A35C00] font-bold' : 'text-smoke'}`}>
+                        {p.minutos}′
+                      </span>
+                    </div>
+                    {p.recogidaHoraMX && (
+                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-extrabold ${badgeRecogida}`}>
+                        <IconoReloj size={12} />
+                        <span>
+                          {p.recogidaTipo === 'PROGRAMADA'
+                            ? `Recoger ${p.recogidaHoraMX}`
+                            : `Ahora · ~${p.recogidaHoraMX}`}
+                        </span>
+                      </span>
                     )}
-                    {i.notas && <span className="block text-warn pl-4">{i.notas}</span>}
-                  </li>
-                ))}
-              </ul>
-              {p.notaLibre && (
-                <p className="op-micro text-warn bg-warn/10 rounded px-2 py-1 mb-2">{p.notaLibre}</p>
-              )}
-              <button onClick={() => onAccion(p.id, accion.tipo)}
-                className={`op-btn op-btn-sm w-full ${ accion.tipo === 'entregar' ? 'op-good' : 'op-warn' }`}>
-                {accion.texto}
-              </button>
-            </div>
-          ))}
+                  </div>
+                ) : (
+                  <div className="flex justify-between items-start mb-1.5">
+                    <div className="min-w-0">
+                      <p className="op-lead font-bold text-[#1C1917] truncate">{p.nombre}</p>
+                      <p className="op-micro text-smoke">
+                        {p.origen}
+                        {p.codigo && <span className="font-mono text-brass font-bold"> · {p.codigo}</span>}
+                        {p.aCuenta && <span className="text-[#A35C00] font-bold"> · a cuenta</span>}
+                      </p>
+                    </div>
+                    <span className={`op-micro shrink-0 ml-2 ${p.minutos >= 8 ? 'text-[#A35C00] font-bold' : 'text-smoke'}`}>
+                      {p.minutos}′
+                    </span>
+                  </div>
+                )}
+
+                <ul className="op-small space-y-1 mb-2.5">
+                  {p.items.map((i) => (
+                    <li key={i.id} className="text-[#1C1917]">
+                      <span className="text-brass font-extrabold">{i.cantidad}×</span>{' '}
+                      <span className="font-semibold">{i.nombre}</span>
+                      {i.variante && <span className="text-smoke"> ({i.variante})</span>}
+                      {i.extras.length > 0 && (
+                        <span className="block pl-4 text-[12px] font-semibold text-[#2F4A38]">
+                          + {i.extras.join(' · ')}
+                        </span>
+                      )}
+                      {i.notas && <span className="block text-[#8A5A14] font-semibold pl-4">{i.notas}</span>}
+                    </li>
+                  ))}
+                </ul>
+                {p.notaLibre && (
+                  <p className="op-micro text-[#8A5A14] bg-[#FBF6EA] border border-[#E2CCA0] rounded px-2 py-1 mb-2">{p.notaLibre}</p>
+                )}
+                <button
+                  onClick={() => onAccion(p.id, accion.tipo)}
+                  className={`op-btn op-btn-sm w-full ${accion.tipo === 'entregar' ? 'op-good' : 'op-warn'}`}
+                >
+                  {accion.texto}
+                </button>
+              </div>
+            );
+          })}
         </div>
       )}
     </section>

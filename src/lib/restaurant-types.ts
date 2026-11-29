@@ -3,6 +3,7 @@
 // ──────────────────────────────────────────────────────────────
 export const ORDER_STATUSES = [
   'DRAFT',
+  'PENDING_PAYMENT',
   'AWAITING_PAYMENT',
   'PLACED',
   'IN_KITCHEN',
@@ -28,7 +29,7 @@ export type OrderItemStatus = (typeof ORDER_ITEM_STATUSES)[number];
 // ──────────────────────────────────────────────────────────────
 // Order Source
 // ──────────────────────────────────────────────────────────────
-export const ORDER_SOURCES = ['WAITER', 'QR', 'ADMIN'] as const;
+export const ORDER_SOURCES = ['WAITER', 'QR', 'ADMIN', 'MOSTRADOR', 'ONLINE'] as const;
 export type OrderSource = (typeof ORDER_SOURCES)[number];
 
 // ──────────────────────────────────────────────────────────────

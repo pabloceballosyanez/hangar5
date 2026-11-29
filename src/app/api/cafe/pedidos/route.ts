@@ -2,19 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { buscarPorCodigo, marcarEntregado, normalizarCodigo } from "@/lib/codigo-recogida";
+import { formatearHoraMexico } from "@/lib/horario-ubicacion";
 
 export const dynamic = "force-dynamic";
 
-/**
- * GET /api/cafe/pedidos?ubicacion=cafe
- *
- * Pedidos para la barra del café.
- *
- * A diferencia del KDS del restaurante, aquí no hay inventario de
- * recetas ni estaciones: una sola persona atiende, cobra y entrega. Lo
- * que necesita ver es simple: qué falta, qué se está haciendo y qué
- * está listo para entregar.
- */
 export async function GET(req: NextRequest) {
   const url = new URL(req.url);
   const clave = url.searchParams.get("ubicacion") ?? "cafe";
@@ -33,6 +24,13 @@ export async function GET(req: NextRequest) {
       ubicacionId: ubicacion.id,
       status: { in: ["IN_KITCHEN", "PLACED", "READY"] },
       entregadoAt: null,
+      NOT: {
+        AND: [
+          { source: "ONLINE" },
+          { paidAt: null },
+          { payments: { none: { status: "COMPLETED" } } },
+        ],
+      },
     },
     include: {
       orderItems: {
@@ -44,10 +42,6 @@ export async function GET(req: NextRequest) {
     take: 60,
   });
 
-  /* Tres columnas y nada más:
-       por hacer  -> acaba de entrar
-       haciendo   -> se está preparando
-       listo      -> espera a que lo recojan */
   const porHacer = pedidos.filter((p) => p.status === "PLACED" || p.status === "IN_KITCHEN");
   const listos = pedidos.filter((p) => p.status === "READY");
 
@@ -56,10 +50,19 @@ export async function GET(req: NextRequest) {
     codigo: p.codigoRecogida,
     cliente: p.customerName || "Sin nombre",
     creado: p.createdAt,
-    minutos: Math.floor((Date.now() - new Date(p.createdAt).getTime()) / 60000),
+    minutos: Math.floor((Date.now() - new Date(p.paidAt ?? p.createdAt).getTime()) / 60000),
     total: p.total / 100,
     nota: p.notes,
-    origen: p.table ? `${p.table.name || "Mesa"} (QR)` : "Despegue",
+    source: p.source,
+    recogidaTipo: p.recogidaTipo,
+    recogidaAt: p.recogidaAt,
+    recogidaHoraMX: formatearHoraMexico(p.recogidaAt),
+    origen:
+      p.source === "ONLINE"
+        ? "En línea"
+        : p.table
+        ? `${p.table.name || "Mesa"} (QR)`
+        : "Despegue",
     items: p.orderItems.map((i) => ({
       id: i.id,
       cantidad: i.quantity,
@@ -82,14 +85,6 @@ const cuerpoSchema = z.object({
   accion: z.enum(["empezar", "listo", "entregar"]),
 });
 
-/**
- * PUT /api/cafe/pedidos
- *
- * Avanza un pedido. Tres acciones y ya:
- *   empezar  → pasa a preparación
- *   listo    → está sobre el mostrador
- *   entregar → se lo llevaron
- */
 export async function PUT(req: NextRequest) {
   let body: unknown;
   try {
@@ -104,7 +99,6 @@ export async function PUT(req: NextRequest) {
   }
 
   const { orderId, accion } = parseo.data;
-
   const orden = await prisma.order.findUnique({ where: { id: orderId } });
   if (!orden) {
     return NextResponse.json({ error: "Pedido no encontrado" }, { status: 404 });
@@ -135,14 +129,6 @@ export async function PUT(req: NextRequest) {
   return NextResponse.json({ ok: true });
 }
 
-/**
- * POST /api/cafe/pedidos
- *
- * Busca un pedido por su código de recogida — lo que hace el barista
- * cuando el cliente le muestra la pantalla del celular.
- *
- * Body: { codigo: "A3F2" }
- */
 export async function POST(req: NextRequest) {
   let body: unknown;
   try {
@@ -157,7 +143,6 @@ export async function POST(req: NextRequest) {
   }
 
   const orden = await buscarPorCodigo(codigo);
-
   if (!orden) {
     return NextResponse.json(
       { error: `No existe ningún pedido con el código ${normalizarCodigo(codigo)}` },
@@ -183,6 +168,9 @@ export async function POST(req: NextRequest) {
       cliente: orden.customerName || "Sin nombre",
       total: orden.total / 100,
       estado: orden.status,
+      source: orden.source,
+      recogidaTipo: orden.recogidaTipo,
+      recogidaHoraMX: formatearHoraMexico(orden.recogidaAt),
       items: orden.orderItems.map((i) => ({
         id: i.id,
         cantidad: i.quantity,
