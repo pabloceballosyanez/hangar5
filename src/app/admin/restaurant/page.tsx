@@ -114,7 +114,10 @@ export default async function RestaurantDashboardPage() {
   const porMetodo = new Map<string, { total: number; count: number }>();
   for (const g of pagosPorMetodo) {
     porMetodo.set(g.method ?? "OTRO", {
-      total: (g._sum.amount ?? 0) / 100,
+      /* Los totales se guardan en CENTAVOS: formatPesos() divide entre 100
+         al pintar. Dividir aquí también dejaba el dashboard en $6.95 en vez
+         de $695. */
+      total: g._sum.amount ?? 0,
       count: g._count._all,
     });
   }
