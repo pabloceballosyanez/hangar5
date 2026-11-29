@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
+import { comprobarSesion } from '@/lib/comprobar-sesion';
 import { useRouter, useParams } from 'next/navigation';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -365,7 +366,7 @@ export default function WaiterSessionPage() {
   }, [sessionId]);
 
   useEffect(() => {
-    fetch('/api/auth/login').then(r => { if (!r.ok) router.replace('/login'); });
+    comprobarSesion().then(r => { if (r.estado === 'sin-sesion') router.replace('/login'); });
     loadSession();
   }, [router, loadSession]);
 

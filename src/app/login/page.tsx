@@ -75,11 +75,23 @@ export default function LoginPage() {
     const p = finalPin || pin;
     
     try {
-      const res = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ staffId: selected.id, pin: p }),
-      });
+      /* Con límite de espera: si el servidor no contesta en 20 s, se
+         avisa en vez de dejar a la persona mirando la pantalla del PIN
+         sin saber qué pasa. Un fetch colgado no lanza error: solo espera,
+         y sin esto la pantalla se quedaba muerta para siempre. */
+      const corte = new AbortController();
+      const alarma = setTimeout(() => corte.abort(), 20_000);
+      let res: Response;
+      try {
+        res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ staffId: selected.id, pin: p }),
+          signal: corte.signal,
+        });
+      } finally {
+        clearTimeout(alarma);
+      }
       
       if (res.ok) {
         const data = await res.json();
@@ -111,30 +123,20 @@ export default function LoginPage() {
           }
         }
 
-        /* ── Confirmar que la sesión quedó guardada ────────────────────
-           El PIN puede ser correcto y aun así el navegador rechazar la
-           cookie (reloj del teléfono desfasado, cookies bloqueadas, modo
-           privado). En ese caso la persona entra y el sistema la rebota
-           al login sin explicar nada.
+        /* ── Sin verificación previa: se navega directo ───────────────
+           Aquí hubo una comprobación mía ("¿quedó la cookie?") antes de
+           navegar. Era la culpable de que Maira se quedara en la pantalla
+           del PIN sin que pasara nada.
 
-           Antes de navegar se pregunta al servidor quién soy. Si no hay
-           sesión, no se navega: se avisa aquí mismo, con la causa. */
-        try {
-          const quien = await fetch('/api/auth/login', { cache: 'no-store' });
-          const yo = quien.ok ? await quien.json() : null;
-          if (!yo || !yo.staff) {
-            setError(
-              'Tu PIN es correcto, pero el navegador no guardó la sesión. ' +
-              'Revisa que el teléfono tenga la fecha y hora en automático, ' +
-              'y que no estés en modo privado. Después vuelve a intentar.'
-            );
-            setPin('');
-            return;
-          }
-        } catch {
-          /* Si la comprobación falla por red, se navega igual: no vale
-             la pena bloquear a alguien por un hipo de conexión. */
-        }
+           El fetch de comprobación no tenía timeout: si esa petición se
+           quedaba colgada (sin respuesta y sin error), el código nunca
+           llegaba a navegar. Un fetch colgado no lanza excepción, solo
+           espera — así que ni el catch la rescataba.
+
+           Y no hacía falta: si la cookie no quedó, el middleware la
+           devuelve al login y ahí se ve el aviso de sesión vencida.
+
+           Se navega con carga completa, que es lo único que hacía falta. */
 
         /* ── Carga completa, no router.push ───────────────────────────
            router.push hace navegación del lado del cliente: pide el
