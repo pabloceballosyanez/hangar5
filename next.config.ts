@@ -66,6 +66,30 @@ const nextConfig: NextConfig = {
           { key: "Cache-Control", value: "public, max-age=0, must-revalidate" },
         ],
       },
+      {
+        /* ── Pantallas de acceso y operación: nunca cacheadas ─────────
+           Una tablet puede guardar el HTML/JS viejo entre despliegues y
+           comportarse como si el arreglo no hubiera llegado. Pablo lo
+           vivió: "no cambio nada" después de varios deploys.
+
+           Con no-store, cada visita pide la versión vigente al servidor. */
+        source: "/(login|waiter/login|solo|waiter|kds|cafe)/:path*",
+        headers: [
+          { key: "Cache-Control", value: "no-store, must-revalidate" },
+        ],
+      },
+      {
+        source: "/login",
+        headers: [
+          { key: "Cache-Control", value: "no-store, must-revalidate" },
+        ],
+      },
+      {
+        source: "/solo",
+        headers: [
+          { key: "Cache-Control", value: "no-store, must-revalidate" },
+        ],
+      },
     ];
   },
 };

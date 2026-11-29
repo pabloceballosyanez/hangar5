@@ -218,12 +218,23 @@ export function middleware(req: NextRequest) {
          Ahora, si su rol no opera esa pantalla, se le manda a SU inicio en
          vez de devolverla al login. */
       const rol = getStaffRole(staffToken);
+
+      /* ── Cookie presente pero vencida: al login, no adelante ───────
+         Antes, si getStaffRole devolvía null (cookie expirada o token
+         ilegible), se dejaba pasar con `!rol ? true`. Eso no tiene
+         sentido: una cookie que el navegador conserva pero ya no vale no
+         es una sesión. Ahora cae al mismo camino que /solo. */
+      if (!rol) {
+        const loginVencida = new URL("/login", req.url);
+        loginVencida.searchParams.set("from", pathname);
+        loginVencida.searchParams.set("vencida", "1");
+        return NextResponse.redirect(loginVencida);
+      }
+
       const esKds = pathname.startsWith("/kds");
-      const permiteAqui = !rol
-        ? true // sin rol legible, no se bloquea más de lo que ya se hizo
-        : esKds
-          ? puede(rol, "preparacion")
-          : ["MESERO", "GERENTE", "SUPER_ADMIN", "CAJA"].includes(rol);
+      const permiteAqui = esKds
+        ? puede(rol, "preparacion")
+        : ["MESERO", "GERENTE", "SUPER_ADMIN", "CAJA"].includes(rol);
 
       if (permiteAqui) return NextResponse.next();
 
@@ -232,7 +243,7 @@ export function middleware(req: NextRequest) {
         return NextResponse.redirect(new URL(suInicio, req.url));
       }
       return NextResponse.next();
-    }
+      }
     // /waiter/login ya redirige solo; se deja pasar para no hacer bucle
     if (pathname === "/waiter/login") {
       return NextResponse.next();
