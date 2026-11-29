@@ -122,7 +122,21 @@ export default function LoginPage() {
              la pena bloquear a alguien por un hipo de conexión. */
         }
 
-        router.push(adonde);
+        /* ── Carga completa, no router.push ───────────────────────────
+           router.push hace navegación del lado del cliente: pide el
+           siguiente trozo por fetch y lo pinta sin recargar. Y ahí está
+           el problema: esa petición puede salir ANTES de que el
+           navegador tenga lista la cookie que acaba de recibir.
+
+           El middleware ve /solo sin sesión, rebota al login, y la
+           persona ve "un pestañeo y volvió a la página principal".
+           Depende del navegador y del momento: por eso a veces entra y a
+           veces no, y por eso el PIN siempre era correcto.
+
+           location.replace fuerza una petición de página completa,
+           donde la cookie ya viaja seguro. replace en vez de href para
+           que el botón "atrás" no regrese al formulario del PIN. */
+        window.location.replace(adonde);
       } else {
         const data = await res.json();
         setError(data.error || 'PIN incorrecto');
