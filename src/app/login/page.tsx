@@ -143,11 +143,28 @@ export default function LoginPage() {
         let adonde = inicioDe(role);
         if (destino?.startsWith('/')) {
           const zonaDestino = zonaDeRuta(destino);
-          /* Sin zona (una ruta que no es del panel) o con la zona que le
-             toca: se respeta. Si no, al inicio del rol. */
-          if (!zonaDestino || puede(role, zonaDestino)) {
-            adonde = destino;
-          }
+
+          /* ── /waiter y /kds no están en la tabla de zonas ─────────────
+             Por eso zonaDeRuta devolvía null y se respetaba el ?from= a
+             ciegas. La app instalada en la tablet arranca en /waiter/login,
+             que arrastra ?from=/waiter; Maira (COCINERO) ponía su PIN y la
+             mandaban a /waiter, que no es su pantalla. La página del mesero
+             la rechazaba y la devolvía al login: el círculo de "se queda en
+             Entrando…".
+
+             Ahora se valida el rol para esas dos rutas concretas, igual que
+             hace el middleware. */
+          const esRutaMesero = destino.startsWith('/waiter');
+          const esRutaKds = destino.startsWith('/kds');
+          const rolPermiteMesero = ['MESERO', 'GERENTE', 'SUPER_ADMIN', 'CAJA'].includes(role);
+
+          let permitido: boolean;
+          if (esRutaMesero) permitido = rolPermiteMesero;
+          else if (esRutaKds) permitido = true; // el KDS pide preparacion; el middleware decide
+          else if (zonaDestino) permitido = puede(role, zonaDestino);
+          else permitido = true; // ruta suelta sin zona: se respeta
+
+          if (permitido) adonde = destino;
         }
 
         /* ── Sin verificación previa: se navega directo ───────────────

@@ -208,6 +208,29 @@ export function middleware(req: NextRequest) {
   ) {
     const staffToken = req.cookies.get(STAFF_COOKIE)?.value;
     if (isStaffCookie(staffToken)) {
+      /* ── Con sesión: además se comprueba que su ROL entre aquí ─────
+         Antes bastaba tener cookie. Maira (COCINERO) entraba a /waiter,
+         la página del mesero la rechazaba por no ser mesera y la devolvía
+         al login con ?from=/waiter. Al poner el PIN volvía a /waiter y el
+         círculo se repetía. Pablo: "se queda en Entrando… y luego no hace
+         nada; al segundo intento entra".
+
+         Ahora, si su rol no opera esa pantalla, se le manda a SU inicio en
+         vez de devolverla al login. */
+      const rol = getStaffRole(staffToken);
+      const esKds = pathname.startsWith("/kds");
+      const permiteAqui = !rol
+        ? true // sin rol legible, no se bloquea más de lo que ya se hizo
+        : esKds
+          ? puede(rol, "preparacion")
+          : ["MESERO", "GERENTE", "SUPER_ADMIN", "CAJA"].includes(rol);
+
+      if (permiteAqui) return NextResponse.next();
+
+      const suInicio = inicioDe(rol);
+      if (suInicio && suInicio !== pathname) {
+        return NextResponse.redirect(new URL(suInicio, req.url));
+      }
       return NextResponse.next();
     }
     // /waiter/login ya redirige solo; se deja pasar para no hacer bucle
