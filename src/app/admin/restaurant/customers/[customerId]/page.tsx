@@ -69,19 +69,27 @@ interface Customer {
       dia: string;
       etiqueta: string;
       subtotal: number;
-      renglones: Array<{
+      cargos: number;
+      abonos: number;
+      pagado: number;
+      saldo: number;
+      movimientos: Array<{
+        tipo: 'CARGO' | 'ABONO';
         fecha: string;
+        hora: string;
         area: string;
         nombre: string;
         cantidad: number;
         variante: string | null;
         modificadores: string[];
         precioUnitario: number;
+        formaPago: string;
+        metodo: string;
+        pagado: boolean;
         total: number;
-        pagadoAparte?: boolean;
       }>;
     }>;
-    areas: Array<{ area: string; subtotal: number }>;
+    areas: Array<{ area: string; subtotal: number; renglones: unknown[] }>;
     totalConsumido: number;
     totalPagado: number;
     saldo: number;
@@ -495,7 +503,7 @@ export default function CustomerDetailPage() {
   const estado = customer?.estadoCuenta ?? null;
 
   const resumenConsumos = (estado?.dias ?? []).flatMap(d =>
-    d.renglones.map(r => ({
+    (d.movimientos ?? []).map(r => ({
       fecha: r.fecha,
       dia: d.dia,
       etiquetaDia: d.etiqueta,
@@ -506,8 +514,10 @@ export default function CustomerDetailPage() {
       variante: r.variante,
       modificadores: r.modificadores ?? [],
       total: r.total,
-      pagadoAparte: r.pagadoAparte ?? false,
-      sesion: r.area,
+      tipo: r.tipo,
+      formaPago: r.formaPago,
+      pagado: r.pagado,
+      sesion: r.tipo === 'ABONO' ? null : r.area,
     }))
   );
 
@@ -1201,7 +1211,20 @@ export default function CustomerDetailPage() {
                   <div className="px-5 pb-4 space-y-4">
                     {diasResumen.map(dia => {
                       const delDia = resumenConsumos.filter(c => c.dia === dia);
-                      const totalDia = delDia.reduce((s, c) => s + c.total, 0);
+                      /* El día se lee como un libro: lo que se cargó, lo
+                         que se abonó y lo que quedó. Con solo el total,
+                         el cliente no sabe si ya pagó. */
+                      const cargosDia = delDia
+                        .filter(c => c.tipo === 'CARGO')
+                        .reduce((s, c) => s + c.total, 0);
+                      const pagadoEnCargos = delDia
+                        .filter(c => c.tipo === 'CARGO' && c.pagado)
+                        .reduce((s, c) => s + c.total, 0);
+                      const abonosDia = delDia
+                        .filter(c => c.tipo === 'ABONO')
+                        .reduce((s, c) => s + Math.abs(c.total), 0);
+                      const saldoDia = cargosDia - pagadoEnCargos - abonosDia;
+
                       return (
                         <div key={dia}>
                           <div className="flex justify-between items-baseline border-b border-[var(--color-adp-borde-2)] pb-1 mb-1.5">
@@ -1209,7 +1232,7 @@ export default function CustomerDetailPage() {
                               {diaLargoMx(dia)}
                             </p>
                             <p className="text-[11px] font-bold text-[var(--color-adp-tinta)]">
-                              {formatPrice(totalDia)}
+                              {formatPrice(cargosDia)}
                             </p>
                           </div>
                           <div className="space-y-1">
@@ -1224,23 +1247,66 @@ export default function CustomerDetailPage() {
                                   {c.variante && (
                                     <span className="text-[var(--color-adp-tinta-2)]"> · {c.variante}</span>
                                   )}
+                                  {/* ── Cómo se pagó ─────────────────────
+                                      Pablo: "que cada orden diga si se
+                                      pagó en efectivo, tarjeta o a
+                                      crédito". Sin esto el cliente ve
+                                      los consumos pero no sabe cuáles
+                                      ya están saldados. */}
+                                  {c.tipo === 'CARGO' ? (
+                                    <span
+                                      className={`block text-[10px] pl-11 ${
+                                        c.pagado
+                                          ? 'text-[var(--color-adp-pino)]'
+                                          : 'text-[var(--color-adp-tinta-3)]'
+                                      }`}
+                                    >
+                                      {c.pagado ? `${c.formaPago} ✓` : 'A su cuenta'}
+                                    </span>
+                                  ) : (
+                                    <span className="block text-[10px] pl-11 text-[var(--color-adp-pino)]">
+                                      {c.formaPago}
+                                    </span>
+                                  )}
                                   {c.modificadores.length > 0 && (
                                     <span className="block text-[10px] text-[var(--color-adp-tinta-2)] pl-11">
                                       {c.modificadores.join(" · ")}
                                     </span>
                                   )}
-                                  {c.sesion && (
+                                  {c.tipo === 'CARGO' && c.sesion && (
                                     <span className="block text-[10px] text-[var(--color-adp-tinta-2)] pl-11">
                                       {c.sesion}
                                     </span>
                                   )}
                                 </span>
-                                <span className="font-medium text-[var(--color-adp-tinta)] whitespace-nowrap">
-                                  {formatPrice(c.total)}
+                                <span
+                                  className={`font-medium whitespace-nowrap ${
+                                    c.tipo === 'ABONO'
+                                      ? 'text-[var(--color-adp-pino)]'
+                                      : 'text-[var(--color-adp-tinta)]'
+                                  }`}
+                                >
+                                  {c.tipo === 'ABONO'
+                                    ? `−${formatPrice(Math.abs(c.total))}`
+                                    : formatPrice(c.total)}
                                 </span>
                               </div>
                             ))}
                           </div>
+                            {/* Pie del día: qué se cargó, qué se pagó y
+                                qué quedó. Es lo que hace que el cliente
+                                entienda su estatus de un vistazo. */}
+                            <div className="mt-2 pt-1.5 border-t border-dashed border-[var(--color-adp-borde-2)] flex justify-between text-[10px] text-[var(--color-adp-tinta-2)]">
+                              <span>
+                                Cargos {formatPrice(cargosDia)}
+                                {(pagadoEnCargos > 0 || abonosDia > 0) && (
+                                  <> · Pagado {formatPrice(pagadoEnCargos + abonosDia)}</>
+                                )}
+                              </span>
+                              <span className={saldoDia > 0 ? "font-semibold text-[var(--color-adp-tinta)]" : "text-[var(--color-adp-pino)]"}>
+                                {saldoDia > 0 ? `Quedó ${formatPrice(saldoDia)}` : "Saldado"}
+                              </span>
+                            </div>
                         </div>
                       );
                     })}

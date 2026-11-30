@@ -47,8 +47,11 @@ export async function POST(
 
     /* El formato del correo espera una lista plana de renglones; se aplana
        de los días que ya vienen agrupados y ordenados. */
-    const renglones: (RenglonCuenta & { fecha: Date })[] = estado.dias.flatMap((d) =>
-      d.renglones.map((r) => ({
+    const renglones: (RenglonCuenta & { fecha: Date })[] = estado.dias
+      .slice()
+      .reverse() // el correo va del más viejo al más nuevo
+      .flatMap((d) =>
+      d.movimientos.filter((m) => m.tipo === "CARGO").map((r) => ({
         fecha: r.fecha,
         cantidad: r.cantidad,
         nombre: r.nombre,
