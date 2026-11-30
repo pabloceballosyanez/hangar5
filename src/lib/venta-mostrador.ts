@@ -37,6 +37,10 @@ export interface VentaInput {
   metodoPago: "CASH" | "CARD" | "TRANSFER" | "CUENTA";
   clienteNombre?: string | null;
   clienteEmail?: string | null;
+  /* Si el barista eligió a la persona del buscador, viene su id ya
+     resuelto. Sin esto había que volver a buscarla por email o por nombre
+     exacto, y fallaba cuando no tenía email o había homónimos. */
+  clienteId?: string | null;
   notas?: string | null;
 }
 
@@ -101,7 +105,21 @@ export async function crearVentaMostrador(input: VentaInput): Promise<ResultadoV
      quién, o el cargo queda en el aire. */
   let customerId: string | null = null;
 
-  if (input.metodoPago === "CUENTA") {
+  /* ── Quién es el cliente ────────────────────────────────────────────
+     Antes el vínculo con la persona SOLO se guardaba cuando la venta era
+     "a cuenta". Si el barista identificaba al cliente y pagaba en efectivo,
+     el pedido quedaba anónimo: sin Payment.customerId, el consumo nunca
+     aparecía en su estado de cuenta.
+
+     Pablo: "sí, siempre que se identifique al cliente". Así que ahora se
+     liga en cualquier forma de pago, y "a cuenta" además exige que exista
+     la cuenta. */
+  const aCuenta = input.metodoPago === "CUENTA";
+
+  if (input.clienteId) {
+    /* Ya viene resuelto del autocompletado de la barra. */
+    customerId = input.clienteId;
+  } else if (input.clienteNombre?.trim()) {
     const nombre = input.clienteNombre.trim();
     const email = input.clienteEmail?.trim();
 
@@ -117,15 +135,21 @@ export async function crearVentaMostrador(input: VentaInput): Promise<ResultadoV
       }
     } else {
       const existente = await prisma.customer.findFirst({
-        where: { name: nombre, hasCredit: true },
+        where: aCuenta ? { name: nombre, hasCredit: true } : { name: nombre },
       });
       if (!existente) {
-        return {
-          ok: false,
-          error: `No encontré una cuenta a nombre de "${nombre}". Pide el correo.`,
-        };
+        /* A cuenta: hace falta la cuenta, porque se le está fiando.
+           Al contado: si no lo encontramos, se guarda solo el nombre y no
+           se interrumpe la venta. */
+        if (aCuenta) {
+          return {
+            ok: false,
+            error: `No encontré una cuenta a nombre de "${nombre}". Pide el correo.`,
+          };
+        }
+      } else {
+        customerId = existente.id;
       }
-      customerId = existente.id;
     }
   }
 
@@ -157,6 +181,10 @@ export async function crearVentaMostrador(input: VentaInput): Promise<ResultadoV
         status: "IN_KITCHEN",
         customerName: input.clienteNombre!.trim(),
         customerEmail: input.clienteEmail?.trim() || null,
+        /* Se cobra en el momento, así que la orden nace pagada. Sin esta
+           marca, los filtros de Órdenes y el KDS la veían como "por cobrar"
+           aunque el Payment estuviera COMPLETED. */
+        paidAt: new Date(),
         notes: input.notas?.trim() || null,
         subtotal: carrito.subtotal,
         tax: carrito.tax,

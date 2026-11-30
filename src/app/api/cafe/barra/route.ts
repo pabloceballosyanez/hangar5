@@ -176,6 +176,12 @@ export async function POST(req: NextRequest) {
   let nombre = d.clienteNombre.trim();
   let email = d.clienteEmail?.trim() || null;
 
+  /* Ya tenemos el id del cliente elegido en el buscador: se pasa tal
+     cual. Antes solo se usaba para sacar nombre y email, y
+     crearVentaMostrador volvía a buscarlo por esos datos — lo que fallaba
+     si el cliente no tenía email o había dos con el mismo nombre. */
+  let clienteIdResuelto: string | null = d.clienteId ?? null;
+
   if (d.clienteId) {
     const cliente = await prisma.customer.findUnique({ where: { id: d.clienteId } });
     if (cliente) {
@@ -195,6 +201,7 @@ export async function POST(req: NextRequest) {
     metodoPago: d.metodoPago,
     clienteNombre: nombre,
     clienteEmail: email,
+    clienteId: clienteIdResuelto,
     notas: d.notas ?? null,
   });
 

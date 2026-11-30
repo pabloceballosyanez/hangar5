@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
+import { estadoCuentaCliente } from "@/lib/estado-cuenta-cliente";
 
 export const dynamic = "force-dynamic";
 
@@ -121,7 +122,22 @@ export async function GET(_req: NextRequest, { params }: Params) {
       })),
     };
 
-    return NextResponse.json(serialized);
+    /* ── El estado de cuenta consolidado ──────────────────────────────
+       Recorre restaurante + café + servicios + alojamiento. Antes solo se
+       recorría sessions[].orders[], así que las compras de mostrador del
+       café (serviceSessionId = null, ligadas solo por Payment.customerId)
+       no aparecían en el detalle: se veía el cobro pero no el consumo.
+
+       Lo calcula src/lib/estado-cuenta-cliente.ts, el mismo helper que usa
+       el correo, para que pantalla y correo nunca digan cosas distintas. */
+    let estadoCuenta = null;
+    try {
+      estadoCuenta = await estadoCuentaCliente(customerId);
+    } catch (e) {
+      console.error("[estado-cuenta]", e);
+    }
+
+    return NextResponse.json({ ...serialized, estadoCuenta });
   } catch (err) {
     console.error("[GET /api/admin/restaurant/customers/[customerId]]", err);
     return NextResponse.json({ error: "Error" }, { status: 500 });

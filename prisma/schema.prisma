@@ -323,6 +323,9 @@ model Customer {
   ledgerEntries  CustomerLedgerEntry[]
   bookings       Booking[]
   payments       Payment[]
+  /* Servicios cargados directo al cliente, sin cuenta de restaurante
+     abierta: rentas de moto, vuelos en parapente. Ver ServicioCuenta. */
+  servicios      ServicioCuenta[]
 }
 
 model CustomerLedgerEntry {
@@ -472,8 +475,21 @@ model Almacen {
    ============================================================ */
 model ServicioCuenta {
   id               String         @id @default(cuid())
-  serviceSessionId String
-  serviceSession   ServiceSession @relation(fields: [serviceSessionId], references: [id], onDelete: Cascade)
+
+  /* ── Dónde cuelga el servicio ───────────────────────────────────────
+     Antes serviceSessionId era OBLIGATORIO: para cargar una renta o un
+     vuelo hacía falta tener una cuenta de restaurante abierta. Pablo:
+     "no tiene que ver con que el cliente esté justo pidiendo un platillo
+     para pedir alojamiento. Puede coincidir pero no necesariamente".
+
+     Ahora cuelga del CLIENTE, y la sesión es opcional: si la hay, el
+     servicio se cobra junto con su consumo; si no, vive en el estado de
+     cuenta del cliente por su cuenta. */
+  customerId       String?
+  customer         Customer?      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  serviceSessionId String?
+  serviceSession   ServiceSession? @relation(fields: [serviceSessionId], references: [id], onDelete: Cascade)
 
   itemId           String
   item             Item           @relation(fields: [itemId], references: [id])
@@ -481,7 +497,29 @@ model ServicioCuenta {
   descripcion      String         // "Moto Enduro Sherco 2023", congelado al vender
   cantidad         Int            @default(1)
   precioUnitario   Int            // centavos, congelado al vender
-  total            Int            // cantidad × precioUnitario
+
+  /* ── Descuento ──────────────────────────────────────────────────────
+     Se guarda lo que se aplicó y QUIÉN lo autorizó, para poder auditar
+     después. Autoriza un SUPER_ADMIN o GERENTE con su PIN (Cheny entra
+     ahí). El descuento se congela igual que el precio: si mañana cambia
+     la promoción, esta venta conserva el descuento que se le dio.
+
+       descuentoTipo:  "PORCENTAJE" | "MONTO" | null
+       descuentoValor: el 10 (por ciento) o los 5000 (centavos) tal como
+                       se capturó, para poder mostrarlo como se escribió
+       descuentoMonto: los centavos que se restaron, ya calculados */
+  descuentoTipo          String?
+  descuentoValor         Int?
+  descuentoMonto         Int?       @default(0)
+  descuentoMotivo        String?
+  descuentoAutorizadoPor String?    // nombre congelado de quien autorizó
+  descuentoAutorizadoId  String?    // staffId de quien autorizó
+
+  /* Lo que se cobra: cantidad × precioUnitario − descuentoMonto. Se guarda
+     ya calculado para que el cierre, el libro y los reportes no tengan que
+     repetir la operación (ni equivocarse). */
+  total            Int
+
   fechaServicio    DateTime?      // cuándo se usa (renta: el día; vuelo: la fecha)
   notas            String?
 
@@ -493,6 +531,7 @@ model ServicioCuenta {
   createdAt        DateTime       @default(now())
 
   @@index([serviceSessionId])
+  @@index([customerId])
   @@index([itemId])
 }
 

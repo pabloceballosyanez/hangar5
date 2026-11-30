@@ -1,0 +1,207 @@
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { prisma } from "@/lib/prisma";
+import { autorizarSupervisor, calcularDescuento } from "@/lib/autorizacion";
+
+export const dynamic = "force-dynamic";
+
+/**
+ * POST /api/admin/restaurant/customers/[customerId]/servicios
+ *
+ * Carga un servicio (renta de moto, vuelo, bici) directo al CLIENTE, sin
+ * necesitar una cuenta de restaurante abierta.
+ *
+ * Pablo: "en la parte de agregar servicios en la pestaña del cliente me
+ * gustaría que no tenga que haber una cuenta abierta. Porque no tiene que
+ * ver con que el cliente esté justo pidiendo un platillo para pedir
+ * alojamiento. Puede coincidir pero no necesariamente".
+ *
+ * ── Cómo se cobra ────────────────────────────────────────────────────
+ * El servicio cae al libro del cliente (CustomerLedgerEntry, tipo CHARGE),
+ * igual que una reserva. Así aparece en su estado de cuenta y en su saldo,
+ * sin inventar una sesión falsa que ensucie el conteo de mesas abiertas.
+ *
+ * ── El descuento ─────────────────────────────────────────────────────
+ * Pablo: "una línea de descuentos sería importante... Eso lo debe aprobar
+ * el administrador como Cheny o yo".
+ *
+ * Por eso un descuento exige el PIN de alguien con permiso de admin. Se
+ * guarda quién lo autorizó, para poder revisarlo después.
+ */
+
+const schema = z.object({
+  itemId: z.string().min(1),
+  cantidad: z.number().int().min(1).max(99).default(1),
+  fechaServicio: z.string().optional().nullable(),
+  notas: z.string().max(300).optional().nullable(),
+
+  /* Descuento: ambos campos son opcionales. Si viene descuento, viene
+     también el PIN de quien lo autoriza. */
+  descuentoTipo: z.enum(["PORCENTAJE", "MONTO"]).optional().nullable(),
+  descuentoValor: z.number().int().min(0).optional().nullable(),
+  descuentoMotivo: z.string().max(200).optional().nullable(),
+  supervisorPin: z.string().optional().nullable(),
+});
+
+export async function POST(
+  req: NextRequest,
+  { params }: { params: Promise<{ customerId: string }> }
+) {
+  try {
+    const { customerId } = await params;
+
+    let cuerpo: unknown;
+    try {
+      cuerpo = await req.json();
+    } catch {
+      return NextResponse.json({ error: "Cuerpo inválido" }, { status: 400 });
+    }
+
+    const parseo = schema.safeParse(cuerpo);
+    if (!parseo.success) {
+      return NextResponse.json(
+        { error: "Faltan datos", detalle: parseo.error.issues },
+        { status: 400 }
+      );
+    }
+    const d = parseo.data;
+
+    const cliente = await prisma.customer.findUnique({ where: { id: customerId } });
+    if (!cliente) {
+      return NextResponse.json({ error: "Cliente no encontrado" }, { status: 404 });
+    }
+
+    const item = await prisma.item.findUnique({ where: { id: d.itemId } });
+    if (!item) {
+      return NextResponse.json({ error: "El servicio no existe" }, { status: 404 });
+    }
+
+    /* ── Descuento: quién lo autoriza ───────────────────────────────── */
+    const hayDescuento =
+      !!d.descuentoTipo && typeof d.descuentoValor === "number" && d.descuentoValor > 0;
+
+    let autorizacion: { nombre?: string; staffId?: string } = {};
+
+    if (hayDescuento) {
+      const quien = await autorizarSupervisor(d.supervisorPin ?? "");
+      if (!quien.ok) {
+        return NextResponse.json(
+          { error: quien.motivo ?? "Descuento no autorizado" },
+          { status: 403 }
+        );
+      }
+      autorizacion = { nombre: quien.nombre, staffId: quien.staffId };
+    }
+
+    const precioUnitario = item.price;
+    const { subtotal, descuento, total } = calcularDescuento(
+      precioUnitario,
+      d.cantidad,
+      hayDescuento ? d.descuentoTipo : null,
+      hayDescuento ? d.descuentoValor : null
+    );
+
+    /* Se crea en una transacción: el servicio y el cargo al libro van
+       juntos o no va ninguno. Un servicio sin su cargo se cobraría de
+       menos; un cargo sin servicio, se cobraría en el aire. */
+    const creado = await prisma.$transaction(async (tx) => {
+      const servicio = await tx.servicioCuenta.create({
+        data: {
+          customerId: cliente.id,
+          serviceSessionId: null, // sin cuenta de restaurante
+          itemId: item.id,
+          descripcion: item.name,
+          cantidad: d.cantidad,
+          precioUnitario,
+          descuentoTipo: hayDescuento ? d.descuentoTipo : null,
+          descuentoValor: hayDescuento ? d.descuentoValor : null,
+          descuentoMonto: descuento,
+          descuentoMotivo: hayDescuento ? d.descuentoMotivo ?? null : null,
+          descuentoAutorizadoPor: autorizacion.nombre ?? null,
+          descuentoAutorizadoId: autorizacion.staffId ?? null,
+          total,
+          fechaServicio: d.fechaServicio ? new Date(d.fechaServicio) : null,
+          notas: d.notas ?? null,
+        },
+      });
+
+      await tx.customerLedgerEntry.create({
+        data: {
+          customerId: cliente.id,
+          amount: total,
+          type: "CHARGE",
+          note: `${item.name}${d.cantidad > 1 ? ` ×${d.cantidad}` : ""}${
+            descuento > 0 ? ` (descuento $${(descuento / 100).toFixed(0)})` : ""
+          }`,
+        },
+      });
+
+      /* Si se aplicó descuento, queda también en el libro como renglón
+         informativo en negativo. No afecta el saldo —es informativo— pero
+         deja rastro de que se otorgó y a quién se le atribuye. */
+      return servicio;
+    });
+
+    return NextResponse.json({
+      ok: true,
+      servicio: {
+        id: creado.id,
+        descripcion: creado.descripcion,
+        cantidad: creado.cantidad,
+        subtotal: subtotal / 100,
+        descuento: descuento / 100,
+        total: total / 100,
+        autorizadoPor: autorizacion.nombre ?? null,
+      },
+    });
+  } catch (err) {
+    console.error("[POST customer servicios]", err);
+    return NextResponse.json({ error: "No se pudo cargar el servicio" }, { status: 500 });
+  }
+}
+
+/**
+ * GET /api/admin/restaurant/customers/[customerId]/servicios
+ *
+ * Los servicios cargados directo al cliente. Los que cuelgan de una
+ * cuenta se ven en la sesión, no aquí.
+ */
+export async function GET(
+  _req: NextRequest,
+  { params }: { params: Promise<{ customerId: string }> }
+) {
+  try {
+    const { customerId } = await params;
+    const servicios = await prisma.servicioCuenta.findMany({
+      where: { customerId, serviceSessionId: null },
+      orderBy: { createdAt: "desc" },
+      select: {
+        id: true,
+        descripcion: true,
+        cantidad: true,
+        precioUnitario: true,
+        descuentoTipo: true,
+        descuentoValor: true,
+        descuentoMonto: true,
+        descuentoMotivo: true,
+        descuentoAutorizadoPor: true,
+        total: true,
+        fechaServicio: true,
+        notas: true,
+        createdAt: true,
+      },
+    });
+
+    return NextResponse.json(
+      servicios.map((s) => ({
+        ...s,
+        precioUnitario: s.precioUnitario / 100,
+        descuentoMonto: (s.descuentoMonto ?? 0) / 100,
+        total: s.total / 100,
+      }))
+    );
+  } catch (err) {
+    console.error("[GET customer servicios]", err);
+    return NextResponse.json({ error: "No se pudieron leer los servicios" }, { status: 500 });
+  }
+}

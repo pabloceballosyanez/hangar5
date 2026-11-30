@@ -62,6 +62,31 @@ interface Customer {
   creditLimit: number | null;
   ledgerEntries: LedgerEntry[];
   sessions: Session[];
+  /* El estado de cuenta consolidado que arma el servidor: restaurante +
+     café + servicios + alojamiento, con pagado y saldo. */
+  estadoCuenta?: {
+    dias: Array<{
+      dia: string;
+      etiqueta: string;
+      subtotal: number;
+      renglones: Array<{
+        fecha: string;
+        area: string;
+        nombre: string;
+        cantidad: number;
+        variante: string | null;
+        modificadores: string[];
+        precioUnitario: number;
+        total: number;
+        pagadoAparte?: boolean;
+      }>;
+    }>;
+    areas: Array<{ area: string; subtotal: number }>;
+    totalConsumido: number;
+    totalPagado: number;
+    saldo: number;
+    visitas: number;
+  } | null;
   bookings: Booking[];
 }
 
@@ -129,6 +154,22 @@ export default function CustomerDetailPage() {
   /* Enviar el CONSOLIDADO completo (todas las visitas) por correo, no una
      sesión suelta. */
   const [enviandoEstado, setEnviandoEstado] = useState(false);
+  /* ── Servicio directo al cliente, sin cuenta abierta ──────────────────
+     Rentas, vuelos y bicis. Un descuento exige PIN de administrador. */
+  const [servicioDirectoId, setServicioDirectoId] = useState('');
+  const [cantidadDirecta, setCantidadDirecta] = useState(1);
+  const [cantidadDirectaTexto, setCantidadDirectaTexto] = useState('1');
+  const [descuentoTipo, setDescuentoTipo] = useState<'' | 'PORCENTAJE' | 'MONTO'>('');
+  const [descuentoValorTexto, setDescuentoValorTexto] = useState('');
+  const [descuentoPin, setDescuentoPin] = useState('');
+  const [descuentoMotivo, setDescuentoMotivo] = useState('');
+  const [servicioDirectoCargando, setServicioDirectoCargando] = useState(false);
+  const [servicioDirectoError, setServicioDirectoError] = useState<string | null>(null);
+  const [servicioDirectoOk, setServicioDirectoOk] = useState<string | null>(null);
+  const [serviciosDirectos, setServiciosDirectos] = useState<Array<{
+    id: string; descripcion: string; cantidad: number; total: number;
+    descuentoMonto: number; descuentoAutorizadoPor: string | null;
+  }>>([]);
   const [avisoEstadoCuenta, setAvisoEstadoCuenta] = useState<{ ok: boolean; mensaje: string } | null>(null);
   const [quitarPin, setQuitarPin] = useState('');
   const [paySuccess, setPaySuccess] = useState(false);
@@ -145,6 +186,57 @@ export default function CustomerDetailPage() {
      se le pregunta al usuario por uno antes de intentar. */
   /* Manda el estado de cuenta completo: todos los consumos agrupados por
      día, pagos y saldo. Si el cliente no tiene correo, se pregunta. */
+  /* Carga el servicio al cliente y recarga el estado de cuenta. */
+  const cargarServicioDirecto = async () => {
+    if (!servicioDirectoId) return;
+    setServicioDirectoCargando(true);
+    setServicioDirectoError(null);
+    setServicioDirectoOk(null);
+
+    /* El MOTIVO del descuento va en pesos o por ciento según el tipo; el
+       backend lo recibe en centavos cuando es monto. */
+    const valor = parseInt(descuentoValorTexto, 10) || 0;
+    const cuerpo: Record<string, unknown> = {
+      itemId: servicioDirectoId,
+      cantidad: cantidadDirecta,
+    };
+    if (descuentoTipo !== '' && valor > 0) {
+      cuerpo.descuentoTipo = descuentoTipo;
+      cuerpo.descuentoValor = descuentoTipo === 'MONTO' ? valor * 100 : valor;
+      cuerpo.descuentoMotivo = descuentoMotivo || null;
+      cuerpo.supervisorPin = descuentoPin;
+    }
+
+    try {
+      const res = await fetch(`/api/admin/restaurant/customers/${customerId}/servicios`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(cuerpo),
+      });
+      const d = await res.json();
+      if (res.ok) {
+        setServicioDirectoOk(
+          `Cargado: ${d.servicio.descripcion} ${formatPrice(d.servicio.total)}` +
+          (d.servicio.descuento > 0 ? ` (descuento ${formatPrice(d.servicio.descuento)} autorizado por ${d.servicio.autorizadoPor})` : '')
+        );
+        setServicioDirectoId('');
+        setDescuentoTipo('');
+        setDescuentoValorTexto('');
+        setDescuentoPin('');
+        setDescuentoMotivo('');
+        setCantidadDirecta(1);
+        setCantidadDirectaTexto('1');
+        loadCustomer();
+      } else {
+        setServicioDirectoError(d.error || 'No se pudo cargar');
+      }
+    } catch {
+      setServicioDirectoError('Error de conexión');
+    } finally {
+      setServicioDirectoCargando(false);
+    }
+  };
+
   const enviarEstadoCuenta = async () => {
     let para: string | null = null;
     if (!customer?.email) {
@@ -227,6 +319,12 @@ export default function CustomerDetailPage() {
       .then(r => r.ok ? r.json() : [])
       .then(d => setItemsServicio(Array.isArray(d) ? d : d.items ?? []))
       .catch(() => setItemsServicio([]));
+
+    /* Servicios ya cargados directo al cliente (sin cuenta abierta). */
+    fetch(`/api/admin/restaurant/customers/${customerId}/servicios`)
+      .then(r => r.ok ? r.json() : [])
+      .then(d => setServiciosDirectos(Array.isArray(d) ? d : []))
+      .catch(() => setServiciosDirectos([]));
   }, []);
 
   /* Servicios ya cargados en cada cuenta abierta del cliente. */
@@ -386,28 +484,39 @@ export default function CustomerDetailPage() {
      Cada renglón lleva su fecha y hora reales en hora de México, ya
      agrupable por día. Se aplanan TODAS las sesiones (abiertas y
      cerradas) porque el adeudo es de la estadía completa. */
-  const resumenConsumos = (customer?.sessions ?? [])
-    .flatMap(s =>
-      (s.orders ?? []).flatMap(o =>
-        (o.orderItems ?? []).map(it => ({
-          fecha: o.createdAt,
-          dia: diaClaveMx(o.createdAt),
-          hora: horaMx(o.createdAt),
-          cantidad: it.quantity,
-          nombre: it.menuItem?.name ?? "Platillo",
-          variante: it.variant?.name ?? null,
-          modificadores: it.modificadores ?? [],
-          total: it.total,
-          sesion: s.label,
-        }))
-      )
-    )
-    .sort((a, b) => new Date(a.fecha).getTime() - new Date(b.fecha).getTime());
+  /* ── El resumen ahora viene del servidor ────────────────────────────
+     Antes se armaba aquí recorriendo customer.sessions[].orders[], así que
+     las compras de mostrador del café (sin sesión, ligadas solo por el
+     pago) nunca aparecían: se veía el cobro pero no el consumo. Pablo:
+     "el detalle de lo que se vende en el café no se ve detallado".
+
+     Ahora lo calcula src/lib/estado-cuenta-cliente.ts, el mismo helper que
+     arma el correo, y trae restaurante + café + servicios + alojamiento. */
+  const estado = customer?.estadoCuenta ?? null;
+
+  const resumenConsumos = (estado?.dias ?? []).flatMap(d =>
+    d.renglones.map(r => ({
+      fecha: r.fecha,
+      dia: d.dia,
+      etiquetaDia: d.etiqueta,
+      hora: horaMx(r.fecha),
+      cantidad: r.cantidad,
+      nombre: r.nombre,
+      area: r.area,
+      variante: r.variante,
+      modificadores: r.modificadores ?? [],
+      total: r.total,
+      pagadoAparte: r.pagadoAparte ?? false,
+      sesion: r.area,
+    }))
+  );
 
   /* Días únicos, en el mismo orden cronológico que los consumos. */
   const diasResumen = [...new Set(resumenConsumos.map(c => c.dia))];
 
-  const totalResumen = resumenConsumos.reduce((s, c) => s + c.total, 0);
+  const totalResumen = estado?.totalConsumido ?? resumenConsumos.reduce((s, c) => s + c.total, 0);
+  const areasResumen = estado?.areas ?? [];
+  const totalPagadoResumen = estado?.totalPagado ?? 0;
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
@@ -830,6 +939,168 @@ export default function CustomerDetailPage() {
 
         {/* Ledger + Sessions history */}
         <div className="lg:col-span-2 space-y-4">
+          {/* ─── Servicio directo al cliente ─────────────────────────────
+              Rentas, vuelos y bicis que NO necesitan una cuenta de
+              restaurante abierta. Pablo: "no tiene que ver con que el
+              cliente esté justo pidiendo un platillo para pedir
+              alojamiento. Puede coincidir pero no necesariamente".
+
+              Un descuento exige el PIN de un administrador (Cheny o
+              Pablo). Se guarda quién lo autorizó. */}
+          <div className="bg-white rounded-xl shadow-sm border border-[var(--color-adp-borde)] p-5">
+            <h2 className="text-lg font-semibold text-[var(--color-adp-tinta)] mb-3">
+              Cargar un servicio
+            </h2>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="col-span-2 sm:col-span-1">
+                <label className="block text-xs text-[var(--color-adp-tinta-2)] mb-1">Servicio</label>
+                <select
+                  value={servicioDirectoId}
+                  onChange={e => setServicioDirectoId(e.target.value)}
+                  className="w-full px-3 py-2 border border-[var(--color-adp-borde-2)] rounded-lg text-sm bg-white"
+                >
+                  <option value="">Elige uno…</option>
+                  {itemsServicio.map(x => (
+                    <option key={x.id} value={x.id}>{x.name} — {formatPrice(x.price)}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs text-[var(--color-adp-tinta-2)] mb-1">Cantidad</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={cantidadDirectaTexto}
+                  onChange={e => setCantidadDirectaTexto(e.target.value.replace(/[^0-9]/g, ''))}
+                  onBlur={() => {
+                    const n = parseInt(cantidadDirectaTexto, 10);
+                    setCantidadDirecta(n > 0 ? n : 1);
+                    setCantidadDirectaTexto(String(n > 0 ? n : 1));
+                  }}
+                  className="w-full px-3 py-2 border border-[var(--color-adp-borde-2)] rounded-lg text-sm"
+                />
+              </div>
+            </div>
+
+            {/* Descuento opcional */}
+            <div className="mt-3 grid grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs text-[var(--color-adp-tinta-2)] mb-1">Descuento</label>
+                <select
+                  value={descuentoTipo}
+                  onChange={e => setDescuentoTipo(e.target.value as '' | 'PORCENTAJE' | 'MONTO')}
+                  className="w-full px-3 py-2 border border-[var(--color-adp-borde-2)] rounded-lg text-sm bg-white"
+                >
+                  <option value="">Sin descuento</option>
+                  <option value="PORCENTAJE">Porcentaje (%)</option>
+                  <option value="MONTO">Monto ($)</option>
+                </select>
+              </div>
+              {descuentoTipo !== '' && (
+                <>
+                  <div>
+                    <label className="block text-xs text-[var(--color-adp-tinta-2)] mb-1">
+                      {descuentoTipo === 'PORCENTAJE' ? 'Por ciento' : 'Pesos'}
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={descuentoValorTexto}
+                      onChange={e => setDescuentoValorTexto(e.target.value.replace(/[^0-9]/g, ''))}
+                      className="w-full px-3 py-2 border border-[var(--color-adp-borde-2)] rounded-lg text-sm"
+                      placeholder={descuentoTipo === 'PORCENTAJE' ? '10' : '500'}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[var(--color-adp-tinta-2)] mb-1">PIN que autoriza</label>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={4}
+                      value={descuentoPin}
+                      onChange={e => setDescuentoPin(e.target.value.replace(/[^0-9]/g, ''))}
+                      className="w-full px-3 py-2 border border-[var(--color-adp-borde-2)] rounded-lg text-sm"
+                      placeholder="••••"
+                    />
+                  </div>
+                </>
+              )}
+            </div>
+
+            {descuentoTipo !== '' && (
+              <input
+                type="text"
+                value={descuentoMotivo}
+                onChange={e => setDescuentoMotivo(e.target.value)}
+                placeholder="Motivo del descuento (ej. promoción de temporada)"
+                className="mt-2 w-full px-3 py-2 border border-[var(--color-adp-borde-2)] rounded-lg text-sm"
+              />
+            )}
+
+            {/* Total en vivo */}
+            {servicioDirectoId && (
+              <p className="mt-3 text-sm text-[var(--color-adp-tinta-2)]">
+                {(() => {
+                  const it = itemsServicio.find(x => x.id === servicioDirectoId);
+                  if (!it) return null;
+                  const sub = it.price * cantidadDirecta;
+                  const val = parseInt(descuentoValorTexto, 10) || 0;
+                  const desc = descuentoTipo === ''
+                    ? 0
+                    : descuentoTipo === 'PORCENTAJE'
+                      ? Math.round(sub * Math.min(val, 100) / 100)
+                      : Math.min(val, sub);
+                  return (
+                    <>
+                      {desc > 0 && <>Subtotal {formatPrice(sub)} − descuento {formatPrice(desc)} = </>}
+                      <span className="font-semibold text-[var(--color-adp-tinta)]">
+                        {formatPrice(sub - desc)}
+                      </span>
+                    </>
+                  );
+                })()}
+              </p>
+            )}
+
+            {servicioDirectoError && (
+              <p className="mt-2 text-xs text-[var(--color-adp-urgente)]">{servicioDirectoError}</p>
+            )}
+            {servicioDirectoOk && (
+              <p className="mt-2 text-xs text-[var(--color-adp-pino)]">{servicioDirectoOk}</p>
+            )}
+
+            <button
+              onClick={cargarServicioDirecto}
+              disabled={!servicioDirectoId || servicioDirectoCargando}
+              className="mt-3 w-full py-2.5 bg-[var(--color-adp-pino)] hover:bg-[var(--color-adp-pino-hondo)] disabled:opacity-40 text-white text-sm font-medium rounded-lg transition-colors"
+            >
+              {servicioDirectoCargando ? 'Cargando…' : 'Cargar a su cuenta'}
+            </button>
+
+            {serviciosDirectos.length > 0 && (
+              <div className="mt-4 pt-3 border-t border-[var(--color-adp-borde)]">
+                <p className="text-xs text-[var(--color-adp-tinta-2)] mb-2">Cargados sin cuenta</p>
+                <div className="space-y-1">
+                  {serviciosDirectos.map(s => (
+                    <div key={s.id} className="flex justify-between text-sm">
+                      <span className="text-[var(--color-adp-tinta)]">
+                        {s.descripcion}{s.cantidad > 1 ? ` ×${s.cantidad}` : ''}
+                        {s.descuentoMonto > 0 && (
+                          <span className="text-[11px] text-[var(--color-adp-tinta-3)]">
+                            {' '}· desc. {formatPrice(s.descuentoMonto)}
+                            {s.descuentoAutorizadoPor ? ` (${s.descuentoAutorizadoPor})` : ''}
+                          </span>
+                        )}
+                      </span>
+                      <span className="text-[var(--color-adp-tinta-2)]">{formatPrice(s.total)}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* Ledger */}
           <div className="bg-white rounded-xl shadow-sm border border-[var(--color-adp-borde)] p-5">
             <h2 className="text-lg font-semibold text-[var(--color-adp-tinta)] mb-3">Libro contable</h2>
@@ -881,6 +1152,19 @@ export default function CustomerDetailPage() {
                     <p className="text-xs text-[var(--color-adp-tinta-2)] mt-0.5">
                       {resumenConsumos.length} consumos · {diasResumen.length} {diasResumen.length === 1 ? "día" : "días"} · {formatPrice(totalResumen)}
                     </p>
+                    {/* Desglose por área: cocina, café, servicios, alojamiento.
+                        Pablo lo pidió separado para saber de dónde viene cada
+                        consumo. */}
+                    {areasResumen.length > 1 && (
+                      <p className="text-[11px] text-[var(--color-adp-tinta-2)] mt-1">
+                        {areasResumen.map(a => `${a.area} ${formatPrice(a.subtotal)}`).join(" · ")}
+                      </p>
+                    )}
+                    {totalPagadoResumen > 0 && (
+                      <p className="text-[11px] text-[var(--color-adp-tinta-3)] mt-1">
+                        Pagado {formatPrice(totalPagadoResumen)} · Saldo {formatPrice(estado?.saldo ?? 0)}
+                      </p>
+                    )}
                   </div>
                   <div className="flex items-center gap-3">
                     {/* Enviar el consolidado completo por correo. Pablo:
