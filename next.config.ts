@@ -79,6 +79,16 @@ const nextConfig: NextConfig = {
         ],
       },
       {
+        /* El menú público cambia con el trabajo diario (fotos, precios,
+           platillos nuevos). Si se cachea, el cliente ve la carta de ayer:
+           Pablo cambió las fotos y /restaurante seguía mostrando las viejas
+           porque la página quedó guardada un año en el build. */
+        source: "/(restaurante|despegue)",
+        headers: [
+          { key: "Cache-Control", value: "no-store, must-revalidate" },
+        ],
+      },
+      {
         source: "/login",
         headers: [
           { key: "Cache-Control", value: "no-store, must-revalidate" },

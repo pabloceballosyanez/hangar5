@@ -59,7 +59,10 @@ export default function DespeguePage() {
       try {
         /* Solo lo del Despegue. Antes esto traía todo el menú del
            restaurante, que aquí no se vende. */
-        const response = await fetch('/api/menu?lugar=cafe');
+        /* no-store: el menú cambia (fotos, precios, platillos nuevos) y esta
+           página no debe quedarse con la versión del build. Sin esto Next la
+           guardaba un año y los cambios nunca aparecían. */
+        const response = await fetch('/api/menu?lugar=cafe', { cache: 'no-store' });
         if (!response.ok) throw new Error('Failed to fetch menu');
         const data = await response.json();
         setCategories(data);
