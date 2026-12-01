@@ -205,3 +205,91 @@ export async function GET(
     return NextResponse.json({ error: "No se pudieron leer los servicios" }, { status: 500 });
   }
 }
+
+/**
+ * DELETE /api/admin/restaurant/customers/[customerId]/servicios
+ *
+ * Borra un servicio cargado por error y revierte su cargo en el libro.
+ *
+ * Pablo: "Cómo puedo hacer para eliminar una entrada en el cliente?? Puse
+ * un servicio pero lo he puesto mal".
+ *
+ * Exige confirmación explícita y, si el servicio tenía descuento, el mismo
+ * PIN que lo autorizó — porque borrar una venta con descuento es tan
+ * delicado como darlo. El cargo del libro se reversa con una entrada
+ * contraria en vez de borrarse: el historial no se altera, se corrige,
+ * igual que en contabilidad.
+ */
+export async function DELETE(
+  req: NextRequest,
+  { params }: { params: Promise<{ customerId: string }> }
+) {
+  try {
+    const { customerId } = await params;
+    const cuerpo = await req.json().catch(() => ({}));
+
+    if (cuerpo?.confirmar !== "BORRAR") {
+      return NextResponse.json(
+        { error: 'Falta confirmar. Manda {"confirmar":"BORRAR"}' },
+        { status: 400 }
+      );
+    }
+
+    const servicioId = typeof cuerpo?.servicioId === "string" ? cuerpo.servicioId : "";
+    if (!servicioId) {
+      return NextResponse.json({ error: "Falta el id del servicio" }, { status: 400 });
+    }
+
+    const servicio = await prisma.servicioCuenta.findFirst({
+      where: { id: servicioId, customerId, serviceSessionId: null },
+    });
+
+    if (!servicio) {
+      return NextResponse.json(
+        { error: "No encontré ese servicio en este cliente" },
+        { status: 404 }
+      );
+    }
+
+    /* Si se dio descuento, lo autoriza un administrador otra vez: borrar
+       una venta rebajada es tan sensible como rebajarla. */
+    if (servicio.descuentoMonto && servicio.descuentoMonto > 0) {
+      const quien = await autorizarSupervisor(String(cuerpo?.supervisorPin ?? ""));
+      if (!quien.ok) {
+        return NextResponse.json(
+          { error: quien.motivo ?? "Este servicio tuvo descuento: hace falta PIN de administrador para borrarlo" },
+          { status: 403 }
+        );
+      }
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.servicioCuenta.delete({ where: { id: servicio.id } });
+
+      /* Reverso del cargo: una entrada en negativo en vez de borrar la
+         original, para que el libro conserve la huella de lo que pasó. */
+      await tx.customerLedgerEntry.create({
+        data: {
+          customerId,
+          amount: -servicio.total,
+          type: "REFUND",
+          note: `Cancelación: ${servicio.descripcion}${
+            cuerpo?.motivo ? ` · ${cuerpo.motivo}` : ""
+          }`,
+        },
+      });
+    });
+
+    return NextResponse.json({
+      ok: true,
+      borrado: {
+        descripcion: servicio.descripcion,
+        cantidad: servicio.cantidad,
+        total: servicio.total / 100,
+      },
+    });
+  } catch (err) {
+    console.error("[DELETE customer servicio]", err);
+    return NextResponse.json({ error: "No se pudo borrar el servicio" }, { status: 500 });
+  }
+}

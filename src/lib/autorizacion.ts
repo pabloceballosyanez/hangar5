@@ -81,15 +81,25 @@ export function calcularDescuento(
     return { subtotal, descuento: 0, total: subtotal };
   }
 
-  let descuento =
+  /* ── El descuento se aplica POR UNIDAD ─────────────────────────────
+     Pablo: "El descuento lo aplica sobre el total, pensé que lo aplicaría
+     sobre el precio unitario".
+
+     Se calcula sobre una pieza y se multiplica por la cantidad. Así, con
+     2 motos de $1,500 y 10%, cada moto baja $150 y el descuento total son
+     $300 — que es lo que la persona espera cuando escribe "10%".
+
+     Antes se aplicaba al subtotal ya multiplicado. El resultado numérico
+     era el mismo, pero si alguien quería "que cada pieza cueste $150
+     menos" y escribía un monto fijo, le descontaba el doble. */
+  let descuentoPorUnidad =
     tipo === "PORCENTAJE"
-      ? Math.round((subtotal * Math.min(valor, 100)) / 100)
+      ? Math.round((precioUnitario * Math.min(valor, 100)) / 100)
       : valor;
 
-  /* Nunca puede quedar negativo: si el descuento supera el precio, se topa
-     al subtotal. Un total negativo rompería el cierre de la cuenta y el
-     libro del cliente. */
-  descuento = Math.max(0, Math.min(descuento, subtotal));
+  /* Nunca más que el precio de una pieza. */
+  descuentoPorUnidad = Math.max(0, Math.min(descuentoPorUnidad, precioUnitario));
 
+  const descuento = descuentoPorUnidad * cantidad;
   return { subtotal, descuento, total: subtotal - descuento };
 }

@@ -245,6 +245,35 @@ export default function CustomerDetailPage() {
     }
   };
 
+  /* Borra un servicio cargado por error y revierte su cargo del libro. */
+  const borrarServicioDirecto = async (id: string, descripcion: string) => {
+    if (!window.confirm(`¿Borrar "${descripcion}"?\n\nEl cargo se revierte en el estado de cuenta.`)) return;
+    const cuerpo: Record<string, unknown> = { servicioId: id, confirmar: 'BORRAR' };
+    const conDescuento = serviciosDirectos.find(s => s.id === id)?.descuentoMonto;
+    if (conDescuento && conDescuento > 0) {
+      const pin = window.prompt('Este servicio tuvo descuento. PIN de administrador para borrarlo:');
+      if (!pin) return;
+      cuerpo.supervisorPin = pin;
+    }
+    try {
+      const res = await fetch(`/api/admin/restaurant/customers/${customerId}/servicios`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(cuerpo),
+      });
+      const d = await res.json();
+      if (res.ok) {
+        setServicioDirectoOk(`Borrado: ${d.borrado.descripcion} ${formatPrice(d.borrado.total)}`);
+        setServiciosDirectos(prev => prev.filter(s => s.id !== id));
+        loadCustomer();
+      } else {
+        setServicioDirectoError(d.error || 'No se pudo borrar');
+      }
+    } catch {
+      setServicioDirectoError('Error de conexión');
+    }
+  };
+
   const enviarEstadoCuenta = async () => {
     let para: string | null = null;
     if (!customer?.email) {
@@ -1158,7 +1187,15 @@ export default function CustomerDetailPage() {
                           </span>
                         )}
                       </span>
-                      <span className="text-[var(--color-adp-tinta-2)]">{formatPrice(s.total)}</span>
+                      <span className="flex items-center gap-2">
+                        <span className="text-[var(--color-adp-tinta-2)]">{formatPrice(s.total)}</span>
+                        <button
+                          onClick={() => borrarServicioDirecto(s.id, s.descripcion)}
+                          className="text-[10px] text-[var(--color-adp-tinta-3)] hover:text-[var(--color-adp-urgente)] transition-colors"
+                        >
+                          Borrar
+                        </button>
+                      </span>
                     </div>
                   ))}
                 </div>
