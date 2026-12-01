@@ -22,5 +22,18 @@ export async function GET(_req: NextRequest) {
     orderBy: [{ type: "asc" }, { price: "asc" }],
   });
 
-  return NextResponse.json(items);
+  /* ── Los precios se guardan en CENTAVOS ─────────────────────────────
+     Este endpoint los devolvía tal cual, y el selector de servicios de la
+     ficha del cliente los pintaba con formatPrice(), que espera pesos. De
+     ahí los precios desproporcionados:
+
+       Ala Delta           300000  →  se veía  $300,000  (son $3,000)
+       Rocky Mountain       95000  →  se veía   $95,000  (son $950)
+       Glamping Familiar   130000  →  se veía  $130,000  (son $1,300)
+
+     Se convierten aquí, en el origen, para que cualquier pantalla que use
+     este endpoint reciba pesos y no tenga que acordarse de dividir. */
+  return NextResponse.json(
+    items.map((i) => ({ ...i, price: i.price / 100 }))
+  );
 }

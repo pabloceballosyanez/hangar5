@@ -525,6 +525,61 @@ export default function CustomerDetailPage() {
   const diasResumen = [...new Set(resumenConsumos.map(c => c.dia))];
 
   const totalResumen = estado?.totalConsumido ?? resumenConsumos.reduce((s, c) => s + c.total, 0);
+
+  /* ── Las visitas del café, como si fueran sesiones ────────────────────
+     El café no crea cuentas (serviceSessionId = null), así que sus
+     consumos salían en el resumen pero no tenían ficha propia en el
+     historial. Pablo: "se añade el detalle del café en el resumen pero no
+     está la fichita como la de la cocina. Sería bueno tenerlo para unificar
+     todo".
+
+     Se agrupa lo del café por día y se arma una sesión sintética: así el
+     historial se lee igual sin importar de dónde vino el consumo. */
+  type VisitaCafe = {
+    id: string;
+    dia: string;
+    etiqueta: string;
+    fecha: string;
+    hora: string;
+    movimientos: Array<{
+      tipo: 'CARGO' | 'ABONO';
+      fecha: string;
+      hora: string;
+      area: string;
+      nombre: string;
+      cantidad: number;
+      variante: string | null;
+      modificadores: string[];
+      precioUnitario: number;
+      formaPago: string;
+      metodo: string;
+      pagado: boolean;
+      total: number;
+    }>;
+    total: number;
+    pagado: number;
+    todoACuenta: boolean;
+  };
+
+  const visitasCafe = (estado?.dias ?? [])
+    .map(d => {
+      const delCafe = (d.movimientos ?? []).filter(
+        m => m.tipo === 'CARGO' && m.area === 'Café del Despegue'
+      );
+      if (delCafe.length === 0) return null;
+      return {
+        id: `cafe-${d.dia}`,
+        dia: d.dia,
+        etiqueta: d.etiqueta,
+        fecha: delCafe[0].fecha,
+        hora: delCafe[0].hora,
+        movimientos: delCafe,
+        total: delCafe.reduce((s, m) => s + m.total, 0),
+        pagado: delCafe.filter(m => m.pagado).reduce((s, m) => s + m.total, 0),
+        todoACuenta: delCafe.every(m => !m.pagado),
+      };
+    })
+    .filter((v): v is VisitaCafe => v !== null);
   const areasResumen = estado?.areas ?? [];
   const totalPagadoResumen = estado?.totalPagado ?? 0;
 
@@ -1322,7 +1377,77 @@ export default function CustomerDetailPage() {
               <p className="text-[var(--color-adp-tinta-2)] text-sm">Sin sesiones</p>
             ) : (
               <div className="space-y-2">
-                {[...openSessions, ...closedSessions].slice(0, 15).map(s => {
+                {/* ── Visitas del café ──────────────────────────────────────────
+                  El café no abre cuentas, así que no tenía ficha propia en
+                  el historial: sus consumos salían en el resumen pero
+                  desaparecían de aquí. Ahora se agrupan por día y se
+                  pintan con la misma forma que una sesión, para que todo
+                  se lea igual. */}
+              {visitasCafe.map(v => {
+                const abierto = detalleAbierto === v.id;
+                return (
+                  <div key={v.id} className="border-b border-[var(--color-adp-borde)] last:border-0 py-2">
+                    <button
+                      onClick={() => setDetalleAbierto(abierto ? null : v.id)}
+                      className="w-full flex justify-between items-center text-left hover:bg-[var(--color-adp-papel-2)] rounded px-1 -mx-1"
+                    >
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <p className="text-sm font-medium text-[var(--color-adp-tinta)]">
+                            Café del Despegue
+                          </p>
+                          <span className="text-xs px-1.5 py-0.5 rounded-full font-medium bg-[var(--color-adp-papel-3)] text-[var(--color-adp-tinta-2)]">
+                            Mostrador
+                          </span>
+                        </div>
+                        <p className="text-xs text-[var(--color-adp-tinta-2)]">
+                          {v.etiqueta} · {v.movimientos.length}{" "}
+                          {v.movimientos.length === 1 ? "consumo" : "consumos"} ·{" "}
+                          {formatPrice(v.total)}
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-xs">
+                          {v.todoACuenta ? (
+                            <span className="text-[var(--color-adp-tinta-2)]">
+                              A su cuenta {formatPrice(v.total)}
+                            </span>
+                          ) : (
+                            <span className="text-[var(--color-adp-pino)]">
+                              Pagado {formatPrice(v.pagado)}
+                            </span>
+                          )}
+                        </p>
+                        <span className="text-[10px] text-[var(--color-adp-pino)]">
+                          {abierto ? "Ocultar" : "Ver detalle"}
+                        </span>
+                      </div>
+                    </button>
+
+                    {abierto && (
+                      <div className="mt-2 pl-2 space-y-1">
+                        {v.movimientos.map((m, i) => (
+                          <div key={i} className="flex justify-between text-xs">
+                            <span>
+                              <span className="text-[var(--color-adp-tinta-2)] tabular-nums mr-1.5">
+                                {m.hora}
+                              </span>
+                              {m.cantidad > 1 && <span className="font-semibold">{m.cantidad} × </span>}
+                              {m.nombre}
+                              <span className="block text-[10px] pl-11 text-[var(--color-adp-tinta-2)]">
+                                {m.pagado ? `${m.formaPago} ✓` : "A su cuenta"}
+                              </span>
+                            </span>
+                            <span className="font-medium">{formatPrice(m.total)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {[...openSessions, ...closedSessions].slice(0, 15).map(s => {
                   const ordersTotal = s.orders.reduce((sum, o) => sum + o.total, 0);
                   const paidTotal = s.payments.reduce((sum, p) => sum + p.amount, 0);
                   const abierto = detalleAbierto === s.id;
