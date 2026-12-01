@@ -535,6 +535,93 @@ model ServicioCuenta {
   @@index([itemId])
 }
 
+/* ═══════════════════════════════════════════════════════════════════════
+   NÓMINA: días trabajados y pagos
+   ═══════════════════════════════════════════════════════════════════════
+
+   Pablo: "el módulo del staff la idea es registrar los días de trabajo de
+   los empleados y tendremos 2 tipos de días. Normal y Extra. Para que cada
+   día al finalizar se ponga que se trabajó. Y un botón de registro de pago
+   y la forma de pago: efectivo y transferencia".
+
+   Después afinó: la tarifa es POR PUESTO, con tres turnos (medio día,
+   normal, extendido). Y el pago es SEMANAL: se marcan los días, se cierra
+   la semana y se paga lo acumulado.
+
+   Las tarifas viven aparte de la persona para que un cambio de sueldo no
+   reescriba el historial: cada día trabajado guarda el monto congelado
+   que se le pagó, tal como los servicios de una cuenta.
+   ─────────────────────────────────────────────────────────────────────── */
+
+/// Tarifa por puesto y por tipo de turno.
+model TarifaPuesto {
+  id        String   @id @default(cuid())
+  rol       String   @unique // MESERO | COCINERO | BAR | GERENTE | ...
+  /* Centavos. 0 = ese turno no se usa en ese puesto. */
+  medioDia  Int      @default(0)
+  diaNormal Int      @default(0)
+  diaExtendido Int   @default(0)
+  notas     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// Un día trabajado. La unidad del control de asistencia.
+model DiaTrabajado {
+  id        String   @id @default(cuid())
+  staffId   String
+  staff     Staff    @relation(fields: [staffId], references: [id], onDelete: Cascade)
+
+  /* "YYYY-MM-DD" en America/Mexico_City. Se guarda como texto para que no
+     se corra de día al pasar por UTC — el mismo criterio que agotadoFecha. */
+  fecha     String
+
+  turno     String   // "MEDIO_DIA" | "NORMAL" | "EXTENDIDO"
+  rolAlMomento String // el puesto que tenía ese día (por si cambia después)
+
+  /* Monto CONGELADO en centavos al momento de marcarlo. Si mañana sube la
+     tarifa, este día conserva lo que valía cuando se trabajó. */
+  monto     Int
+
+  /* null = pendiente de pago. Si tiene pago, ya se liquidó en esa semana. */
+  pagoId    String?
+  pago      PagoStaff? @relation(fields: [pagoId], references: [id])
+
+  notas     String?
+  createdAt DateTime @default(now())
+
+  @@unique([staffId, fecha, turno]) // una persona no trabaja dos veces el mismo turno el mismo día
+  @@index([fecha])
+  @@index([pagoId])
+}
+
+/// El pago de una semana (o de varios días sueltos).
+model PagoStaff {
+  id        String   @id @default(cuid())
+  staffId   String
+  staff     Staff    @relation(fields: [staffId], references: [id], onDelete: Cascade)
+
+  monto     Int      // centavos, suma de los días que cubre
+  metodo    String   // "CASH" | "TRANSFER"
+  fechaPago DateTime @default(now())
+
+  /* Rango de días que cubre, en texto "YYYY-MM-DD" de México. Sirve para
+     mostrarlo en el recibo: "del 2 al 8 de diciembre". */
+  desde     String
+  hasta     String
+
+  notas     String?
+  /* Quién registró el pago. */
+  registradoPor String?
+
+  dias      DiaTrabajado[]
+
+  createdAt DateTime @default(now())
+
+  @@index([staffId])
+  @@index([fechaPago])
+}
+
 model ServiceSession {
     id         String    @id @default(cuid())
     type       String    @default("TABLE") // "TABLE" | "TAB" | "WALKIN"
@@ -758,6 +845,9 @@ model Staff {
   updatedAt  DateTime     @updatedAt
   shifts     StaffShift[]
   clocks     StaffClock[]
+  /* Nómina: los días que trabajó y las semanas que se le pagaron. */
+  diasTrabajados DiaTrabajado[]
+  pagosNomina    PagoStaff[]
 }
 
 model StaffShift {

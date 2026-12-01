@@ -33,8 +33,11 @@ const ZONAS: Record<Rol, Zona[]> = {
   /* Tú. Todo, incluido borrar y crear usuarios. */
   SUPER_ADMIN: ["operacion", "preparacion", "menu", "inventario", "reportes", "configuracion", "admin"],
 
-  /* Cheny. Lleva el restaurante, pero no reparte accesos ni borra. */
-  GERENTE: ["operacion", "preparacion", "menu", "inventario", "reportes", "admin"],
+  /* Cheny. Lleva el restaurante, pero no reparte accesos ni borra.
+     Incluye "configuracion" para que pueda entrar a nómina: es ella quien
+     marca los días y registra los pagos del equipo. Antes no podía ni abrir
+     la pantalla de staff. */
+  GERENTE: ["operacion", "preparacion", "menu", "inventario", "reportes", "configuracion", "admin"],
 
   /* Caja: cobra y cuadra. No cambia el menú ni el personal. */
   CAJA: ["operacion", "reportes", "admin"],
@@ -93,7 +96,7 @@ export const ROLES: Array<{ valor: Rol; nombre: string; descripcion: string }> =
  * cada pantalla una por una.
  */
 export const RUTAS: Array<{ zona: Zona; prefijos: string[] }> = [
-  { zona: "configuracion", prefijos: ["/admin/restaurant/staff", "/admin/restaurant/ubicaciones", "/admin/restaurant/tables"] },
+  { zona: "configuracion", prefijos: ["/admin/restaurant/staff", "/admin/restaurant/nomina", "/admin/restaurant/ubicaciones", "/admin/restaurant/tables"] },
   { zona: "reportes", prefijos: ["/admin/restaurant/reports", "/admin/restaurant/fixed-expenses", "/admin/restaurant/audit"] },
   { zona: "inventario", prefijos: ["/admin/restaurant/ingredients", "/admin/restaurant/inventory", "/admin/restaurant/recipes", "/admin/restaurant/compras", "/admin/restaurant/proveedores"] },
   { zona: "menu", prefijos: ["/admin/restaurant/menu-items", "/admin/restaurant/categories", "/admin/restaurant/tipos", "/admin/restaurant/modifier-groups"] },
