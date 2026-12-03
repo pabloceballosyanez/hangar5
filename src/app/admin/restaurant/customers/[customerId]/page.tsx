@@ -1095,7 +1095,7 @@ export default function CustomerDetailPage() {
                 <>
                   <div>
                     <label className="block text-xs text-[var(--color-adp-tinta-2)] mb-1">
-                      {descuentoTipo === 'PORCENTAJE' ? 'Por ciento' : 'Pesos'}
+                      {descuentoTipo === 'PORCENTAJE' ? 'Por ciento (por unidad)' : 'Pesos (por unidad)'}
                     </label>
                     <input
                       type="text"
@@ -1140,11 +1140,24 @@ export default function CustomerDetailPage() {
                   if (!it) return null;
                   const sub = it.price * cantidadDirecta;
                   const val = parseInt(descuentoValorTexto, 10) || 0;
-                  const desc = descuentoTipo === ''
+                  /* ── POR UNIDAD, igual que el servidor ───────────────
+                     Pablo: "puse 500 de descuento por dos días de una
+                     cabaña y el diálogo decía que serían 3500... eso engaña
+                     al operador".
+
+                     El cálculo se hacía sobre el TOTAL, mientras el backend
+                     lo hacía por unidad: el cajero veía un número y se
+                     cobraba otro.
+
+                       Cabaña $2,000 × 2 días, descuento $500:
+                         antes:  $4,000 − $500   = $3,500  (mal)
+                         ahora:  $4,000 − $1,000 = $3,000  (bien) */
+                  const descUnitario = descuentoTipo === ''
                     ? 0
                     : descuentoTipo === 'PORCENTAJE'
-                      ? Math.round(sub * Math.min(val, 100) / 100)
-                      : Math.min(val, sub);
+                      ? Math.round(it.price * Math.min(val, 100) / 100)
+                      : Math.min(val, it.price);
+                  const desc = descUnitario * cantidadDirecta;
                   return (
                     <>
                       {desc > 0 && <>Subtotal {formatPrice(sub)} − descuento {formatPrice(desc)} = </>}
