@@ -97,6 +97,23 @@ function zonaDeApiRestaurant(pathname: string) {
      solo lectura de la operación: sin la lista de mesas nadie puede
      abrir una cuenta. Cocina y mesero la necesitan para trabajar. */
   if (pathname === "/api/admin/restaurant/tables") return "operacion" as const;
+
+  /* ── /api/admin/ubicaciones vive FUERA de /api/admin/restaurant ─────
+     Es la API de la pantalla de Ubicaciones: lista las sucursales, marca
+     qué platillo se vende en cada una y apaga o prende pedidos en línea.
+
+     Como no lleva "/restaurant" en el camino, el middleware no la
+     reconocía como ruta del restaurante y caía en el bloque genérico de
+     /api/admin/*, que pide la cookie de ADMIN (contraseña). El panel entra
+     con la cookie de STAFF (PIN), así que devolvía 403 y la pantalla se
+     veía vacía.
+
+     Pablo: "Estoy revisando las ubicaciones y no hay nada en la pantalla
+     ubicaciones por lo que no puedo activar los platillos por lugar". */
+  if (pathname.startsWith("/api/admin/ubicaciones")) {
+    return "configuracion" as const;
+  }
+
   return zonaDeRuta(pathname.replace("/api/admin/restaurant", "/admin/restaurant"));
 }
 
