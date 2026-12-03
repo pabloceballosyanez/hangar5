@@ -172,6 +172,19 @@ export default function CustomerDetailPage() {
   const [descuentoPin, setDescuentoPin] = useState('');
   const [descuentoMotivo, setDescuentoMotivo] = useState('');
   const [servicioDirectoCargando, setServicioDirectoCargando] = useState(false);
+  /* ── Cobrar y cerrar la cuenta desde la ficha ─────────────────────────
+     Pablo: "Necesito que todos puedan ver los clientes para poder cerrar
+     las cuentas. Porque sino no pueden ver más que una orden, pero no
+     pueden cerrar la cuenta completa de un cliente".
+
+     La ficha mostraba las cuentas abiertas pero no dejaba cobrarlas: había
+     que irse a Órdenes, orden por orden. Para un mesero o cocina eso es
+     imposible de seguir. */
+  const [cobrando, setCobrando] = useState<string | null>(null);
+  const [cobroMetodo, setCobroMetodo] = useState<'CASH' | 'CARD' | 'TRANSFER' | 'ON_ACCOUNT'>('CASH');
+  const [cobrandoCargando, setCobrandoCargando] = useState(false);
+  const [cobroError, setCobroError] = useState<string | null>(null);
+  const [cobroOk, setCobroOk] = useState<string | null>(null);
   const [servicioDirectoError, setServicioDirectoError] = useState<string | null>(null);
   const [servicioDirectoOk, setServicioDirectoOk] = useState<string | null>(null);
   const [serviciosDirectos, setServiciosDirectos] = useState<Array<{
@@ -246,6 +259,39 @@ export default function CustomerDetailPage() {
   };
 
   /* Borra un servicio cargado por error y revierte su cargo del libro. */
+  /* Cobra una cuenta completa y la cierra. El monto es todo lo que tiene
+     abierto: órdenes más servicios. */
+  const cobrarCuenta = async (sessionId: string, monto: number) => {
+    setCobrandoCargando(true);
+    setCobroError(null);
+    setCobroOk(null);
+    try {
+      const res = await fetch(`/api/admin/restaurant/sessions/${sessionId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          payments: [{ method: cobroMetodo, amount: monto }],
+        }),
+      });
+      const d = await res.json();
+      if (res.ok) {
+        setCobroOk(
+          d.sigueAbierta
+            ? `Cobrado ${formatPrice(monto)}. La cuenta sigue abierta: faltan platillos por entregar.`
+            : `Cobrado ${formatPrice(monto)} · cuenta cerrada`
+        );
+        setCobrando(null);
+        loadCustomer();
+      } else {
+        setCobroError(d.error || 'No se pudo cobrar');
+      }
+    } catch {
+      setCobroError('Error de conexión');
+    } finally {
+      setCobrandoCargando(false);
+    }
+  };
+
   const borrarServicioDirecto = async (id: string, descripcion: string) => {
     if (!window.confirm(`¿Borrar "${descripcion}"?\n\nEl cargo se revierte en el estado de cuenta.`)) return;
     const cuerpo: Record<string, unknown> = { servicioId: id, confirmar: 'BORRAR' };
@@ -836,8 +882,55 @@ export default function CustomerDetailPage() {
                       >
                         {abierta ? 'Cancelar' : '+ Servicio'}
                       </button>
+                        {/* Cobrar la cuenta completa desde aquí, sin tener que
+                            ir a Órdenes orden por orden. Pablo: "todos deben
+                            poder cerrar la cuenta completa de un cliente". */}
+                        <button
+                          onClick={() => {
+                            setCobrando(cobrando === s.id ? null : s.id);
+                            setCobroError(null);
+                            setCobroOk(null);
+                          }}
+                          className="px-3 py-1.5 bg-[var(--color-adp-tinta)] hover:bg-black text-white text-xs font-medium rounded-lg transition-colors"
+                        >
+                          {cobrando === s.id ? 'Cancelar' : 'Cobrar'}
+                        </button>
                     </div>
                   </div>
+
+                  {/* ── Cobro de la cuenta ──────────────────────────────── */}
+                  {cobrando === s.id && (
+                    <div className="px-3 pb-3 border-t border-[var(--color-adp-borde)] pt-2">
+                      <div className="flex items-end gap-2">
+                        <div className="flex-1">
+                          <label className="block text-[10px] text-[var(--color-adp-tinta-2)] mb-0.5">
+                            Forma de pago de {formatPrice(ordersTotal + serviciosTotal)}
+                          </label>
+                          <select
+                            value={cobroMetodo}
+                            onChange={(e) => setCobroMetodo(e.target.value as typeof cobroMetodo)}
+                            className="w-full px-2 py-1.5 border border-[var(--color-adp-borde-2)] rounded-lg text-sm bg-white"
+                          >
+                            <option value="CASH">Efectivo</option>
+                            <option value="CARD">Tarjeta</option>
+                            <option value="TRANSFER">Transferencia</option>
+                            <option value="ON_ACCOUNT">A su cuenta</option>
+                          </select>
+                        </div>
+                        <button
+                          onClick={() => cobrarCuenta(s.id, ordersTotal + serviciosTotal)}
+                          disabled={cobrandoCargando || ordersTotal + serviciosTotal <= 0}
+                          className="px-4 py-1.5 bg-[var(--color-adp-pino)] hover:bg-[var(--color-adp-pino-hondo)] disabled:opacity-40 text-white text-sm font-medium rounded-lg"
+                        >
+                          {cobrandoCargando ? 'Cobrando…' : 'Cobrar y cerrar'}
+                        </button>
+                      </div>
+                      {cobroError && (
+                        <p className="mt-1.5 text-[11px] text-[var(--color-adp-urgente)]">{cobroError}</p>
+                      )}
+                    </div>
+                  )}
+                  
 
                   {/* Servicios ya cargados */}
                   {serviciosDeEsta.length > 0 && (
