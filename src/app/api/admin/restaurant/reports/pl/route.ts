@@ -150,6 +150,48 @@ export async function GET(req: NextRequest) {
     }
     laborCost = Math.round(laborCost);
 
+    /* ── Nómina del mes ─────────────────────────────────────────────────
+       Los turnos de arriba se calculan por hora, pero el restaurante paga
+       por DÍA con tres turnos (medio día, normal, extendido). Ese control
+       —marcar cada día trabajado— es el que de verdad se usa, así que la
+       nómina entra al P&L por dos caminos:
+
+         · días marcados y ya pagados en el mes (dinero que salió)
+         · días marcados y aún sin pagar (deuda del mes, ya devengada)
+
+       Se cuentan los dos porque los dos son gasto del mes: un día
+       trabajado cuesta lo mismo aunque se pague la semana siguiente.
+
+       Se toma por fecha del día trabajado, no por fecha de pago: si una
+       semana de noviembre se paga el 2 de diciembre, el gasto es de
+       noviembre, que es cuando se trabajó. */
+    /* DiaTrabajado.fecha se guarda como texto "YYYY-MM-DD" en hora de
+       México, así que se compara como texto: del primero al último día del
+       mes, ambos incluidos. */
+    const inicioMes = `${monthParam}-01`;
+    const finMes = `${monthParam}-31`;
+
+    const [diasPagados, diasPendientes] = await Promise.all([
+      prisma.diaTrabajado.findMany({
+        where: { fecha: { gte: inicioMes, lte: finMes }, pagoId: { not: null } },
+        select: { monto: true, turno: true },
+      }),
+      prisma.diaTrabajado.findMany({
+        where: { fecha: { gte: inicioMes, lte: finMes }, pagoId: null },
+        select: { monto: true, turno: true },
+      }),
+    ]);
+
+    const nominaPagada = diasPagados.reduce((s, d) => s + d.monto, 0);
+    const nominaPendiente = diasPendientes.reduce((s, d) => s + d.monto, 0);
+    const nominaTotal = nominaPagada + nominaPendiente;
+
+    /* Si hay días marcados, esa es la cifra real de mano de obra: el
+       cálculo por hora queda como referencia y no se suma dos veces. */
+    if (diasPagados.length + diasPendientes.length > 0) {
+      laborCost = nominaTotal;
+    }
+
     // ── Fixed expenses ───────────────────────────────────────────────
     const fixedExpenses = await prisma.fixedExpense.findMany({
       where: { isActive: true },
@@ -176,6 +218,15 @@ export async function GET(req: NextRequest) {
         ingredients: centsDisplay(ingredientCost),
         labor: centsDisplay(laborCost),
         laborHours: Math.round(laborHours * 10) / 10,
+        /* Desglose de la nómina: cuántos días se marcaron, cuánto ya se
+           pagó y cuánto queda pendiente. El operador necesita ver que el
+           gasto del mes no siempre es dinero que ya salió. */
+        laborDetalle: {
+          diasPagados: diasPagados.length,
+          diasPendientes: diasPendientes.length,
+          pagado: centsDisplay(nominaPagada),
+          pendiente: centsDisplay(nominaPendiente),
+        },
         fixed: centsDisplay(fixedTotal),
         fixedBreakdown: fixedExpenses.map((fe) => ({
           id: fe.id,
