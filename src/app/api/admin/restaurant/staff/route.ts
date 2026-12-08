@@ -14,7 +14,7 @@ export async function GET() {
   try {
     const staff = await prisma.staff.findMany({
       where: { isActive: true },
-      select: { id: true, name: true, role: true },
+      select: { id: true, name: true, role: true, isActive: true, tieneAcceso: true },
       orderBy: { name: 'asc' },
     });
     return NextResponse.json(staff.map(s => ({ ...s, role: fix(s.role) })));

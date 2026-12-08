@@ -55,7 +55,8 @@ export async function GET(req: NextRequest) {
       id: p.id,
       staffId: p.staffId,
       staffNombre: p.staff.name,
-      monto: p.monto / 100,
+      /* En centavos: la pantalla formatea con pesos(centavos). */
+      monto: p.monto,
       metodo: p.metodo,
       etiquetaMetodo: ETIQUETA_METODO[p.metodo] ?? p.metodo,
       fechaPago: p.fechaPago,
@@ -146,10 +147,11 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       ok: true,
+      monto,
       pago: {
         id: pago.id,
         staffNombre: staff.name,
-        monto: monto / 100,
+        monto,
         metodo: pago.metodo,
         etiquetaMetodo: ETIQUETA_METODO[pago.metodo],
         dias: pendientes.length,

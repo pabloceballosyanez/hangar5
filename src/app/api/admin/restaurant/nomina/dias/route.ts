@@ -81,7 +81,9 @@ export async function GET(req: NextRequest) {
       staffId: d.staffId,
       staffNombre: d.staff.name,
       rolAlMomento: d.rolAlMomento,
-      monto: d.monto / 100,
+      /* Los montos en la base SIEMPRE son centavos y las pantallas de nómina
+         formatean con pesos(centavos) que divide entre 100. No dividir aquí. */
+      monto: d.monto,
       pagado: d.pagoId !== null,
       pagoMetodo: d.pago?.metodo ?? null,
       notas: d.notas,
@@ -172,7 +174,7 @@ export async function POST(req: NextRequest) {
         turno: creado.turno,
         etiquetaTurno: ETIQUETA_TURNO[creado.turno],
         staffNombre: staff.name,
-        monto: creado.monto / 100,
+        monto: creado.monto,
       },
     });
   } catch (err) {

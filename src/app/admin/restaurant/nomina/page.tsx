@@ -143,8 +143,10 @@ export default function NominaReportesPage() {
           .sort((a, b) => a.fecha.localeCompare(b.fecha));
         return {
           id,
-          nombre: persona?.name ?? 'Persona dada de baja',
-          activo: persona?.isActive ?? false,
+          nombre: persona?.name ?? pend[0]?.staffNombre ?? 'Persona',
+          /* Solo marcar "dado de baja" cuando isActive es explícitamente false.
+             Si viene undefined (campo ausente), no afirmar que está dada de baja. */
+          dadoDeBaja: persona?.isActive === false,
           pendientes: pend,
           total: pend.reduce((s, d) => s + d.monto, 0),
         };
@@ -185,11 +187,11 @@ export default function NominaReportesPage() {
       const res = await fetch('/api/admin/restaurant/nomina/pagos', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ staffId: pagandoA, desde, hasta, metodo, pin }),
+        body: JSON.stringify({ staffId: pagandoA, desde, hasta, metodo, supervisorPin: pin }),
       });
       const data = await leerJson(res);
       if (!res.ok) throw new Error(data?.error ?? 'No se pudo registrar el pago');
-      setAviso(`Pago registrado · ${pesos(data.monto ?? data.total ?? 0)}`);
+      setAviso(`Pago registrado · ${pesos(data.monto ?? data.pago?.monto ?? 0)}`);
       setPagandoA(null);
       await cargar();
       setTimeout(() => setAviso(null), 4000);
@@ -266,7 +268,7 @@ export default function NominaReportesPage() {
                   <div>
                     <p className="text-[15px] font-medium text-[var(--color-snow)]">
                       {p.nombre}
-                      {!p.activo && (
+                      {p.dadoDeBaja && (
                         <span className="ml-2 text-[10px] uppercase tracking-[0.1em] text-[var(--color-bad)]">
                           dado de baja
                         </span>

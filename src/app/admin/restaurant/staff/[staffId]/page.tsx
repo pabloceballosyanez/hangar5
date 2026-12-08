@@ -48,6 +48,10 @@ interface Staff {
   email: string | null;
   hourlyRate: number;
   isActive: boolean;
+  tieneAcceso?: boolean;
+  gradoId?: string | null;
+  puesto?: string | null;
+  tienePin?: boolean;
   shifts: StaffShift[];
   clocks: StaffClock[];
 }
@@ -110,11 +114,15 @@ export default function StaffDetailPage() {
       setStaff(data);
       setEditName(data.name);
       setEditRole(data.role);
-      setEditPin(data.pin || '');
+      /* El PIN nunca se precarga: queda vacío para que editar datos (grado,
+         teléfono, rol, etc.) no toque ni valide el PIN actual. */
+      setEditPin('');
       setEditPhone(data.phone || '');
       setEditEmail(data.email || '');
       setEditRate(data.hourlyRate);
       setEditActive(data.isActive);
+      setEditGradoId(data.gradoId || '');
+      setEditTieneAcceso(data.tieneAcceso ?? true);
 
       // Set default shift date to today
       const today = new Date().toISOString().split('T')[0];
@@ -288,13 +296,6 @@ export default function StaffDetailPage() {
             <input type="text" value={editName} onChange={e => setEditName(e.target.value)} required
               className="w-full px-3 py-2 border border-[var(--color-adp-borde-2)] rounded-lg text-sm focus:ring-2 focus:ring-[var(--color-adp-pino)]/40 outline-none" />
           </div>
-          <div>
-            <label className="block text-xs text-[var(--color-adp-tinta-2)] mb-1">PIN (4 dígitos)</label>
-            <input type="text" value={editPin} onChange={e => setEditPin(e.target.value.replace(/\D/g,'').slice(0,4))}
-              maxLength={4}
-              className="w-full px-3 py-2 border border-[var(--color-adp-borde-2)] rounded-lg text-sm tracking-[0.5em] text-center text-lg focus:ring-2 focus:ring-[var(--color-adp-pino)]/40 outline-none"
-              placeholder="0000" />
-          </div>
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label className="block text-xs text-[var(--color-adp-tinta-2)] mb-1">Rol</label>
@@ -356,6 +357,35 @@ export default function StaffDetailPage() {
               className="w-4 h-4 rounded border-[var(--color-adp-borde-2)] text-[var(--color-adp-pino)] focus:ring-[var(--color-adp-pino)]/40" />
             <label htmlFor="editActive" className="text-sm text-[var(--color-adp-tinta)]">Activo</label>
           </div>
+
+          {/* ── Cambio de PIN: bloque separado de los datos de la persona ──
+              Cambiar nombre, rol, grado, teléfono o acceso NO requiere PIN.
+              Solo se toca el PIN si se escriben 4 dígitos aquí. */}
+          <div className="pt-4 mt-2 border-t border-[var(--color-adp-borde)] rounded-lg bg-[var(--color-adp-papel-2)]/60 p-4 space-y-2">
+            <div className="flex items-baseline justify-between gap-2">
+              <label htmlFor="editPin" className="block text-xs font-semibold uppercase tracking-wide text-[var(--color-adp-tinta)]">
+                Cambiar PIN (opcional)
+              </label>
+              <span className="text-xs text-[var(--color-adp-tinta-2)]">
+                Déjalo vacío para no cambiarlo
+              </span>
+            </div>
+            <input
+              id="editPin"
+              type="password"
+              inputMode="numeric"
+              autoComplete="new-password"
+              value={editPin}
+              onChange={e => setEditPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+              maxLength={4}
+              className="w-full px-3 py-2 bg-white border border-[var(--color-adp-borde-2)] rounded-lg text-sm tracking-[0.5em] text-center text-lg focus:ring-2 focus:ring-[var(--color-adp-pino)]/40 outline-none"
+              placeholder="••••"
+            />
+            <p className="text-[11px] text-[var(--color-adp-tinta-2)]">
+              Déjalo vacío para no cambiarlo. Solo llena este campo si quieres asignar un PIN nuevo de 4 dígitos.
+            </p>
+          </div>
+
           <div className="flex gap-3 pt-2">
           <button type="submit" disabled={saving}
             className="px-4 py-2 bg-[var(--color-adp-pino)] text-white text-sm font-medium rounded-lg hover:bg-[var(--color-adp-pino-hondo)] disabled:opacity-50">

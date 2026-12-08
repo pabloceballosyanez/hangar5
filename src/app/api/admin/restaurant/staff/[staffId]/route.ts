@@ -9,7 +9,15 @@ export const dynamic = "force-dynamic";
 type Params = { params: Promise<{ staffId: string }> };
 
 function serialize(s: Record<string, unknown>) {
-  return { ...s, hourlyRate: typeof s.hourlyRate === "number" ? s.hourlyRate / 100 : s.hourlyRate };
+  /* Nunca devolver el hash del PIN al cliente: si el formulario de edición
+     lo recibe y lo mete al input, al guardar cualquier otro dato (grado,
+     teléfono, correo) reenvía el hash como si fuera un PIN nuevo y falla. */
+  const { pin: _pin, ...rest } = s;
+  return {
+    ...rest,
+    tienePin: Boolean(s.pin),
+    hourlyRate: typeof s.hourlyRate === "number" ? s.hourlyRate / 100 : s.hourlyRate,
+  };
 }
 
 // ─── GET: one staff member ───────────────────────────────────────────────────
