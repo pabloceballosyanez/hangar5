@@ -42,7 +42,11 @@ const updateStaffSchema = z.object({
   email: z.string().email().optional().nullable().or(z.literal("")),
   hourlyRate: z.number().nonnegative().optional(),
   isActive: z.boolean().optional(),
-});
+  /* Grado del que sale la paga, y si entra o no al sistema. */
+  gradoId: z.string().optional().nullable(),
+  tieneAcceso: z.boolean().optional(),
+  puesto: z.string().trim().max(60).optional().nullable(),
+  });
 
 export async function PUT(req: NextRequest, { params }: Params) {
   try {

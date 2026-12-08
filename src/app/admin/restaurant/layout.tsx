@@ -52,6 +52,7 @@ const sidebarGroups = [
       { href: '/admin/restaurant/recipes', label: 'Recetas', icon: '📖' },
       { href: '/admin/restaurant/staff', label: 'Staff', icon: '👤' },
       { href: '/admin/restaurant/nomina/registro', label: 'Registro del día' },
+      { href: '/admin/restaurant/nomina/grados', label: 'Grados y tarifas' },
       { href: '/admin/restaurant/nomina', label: 'Nómina' },
     ],
   },

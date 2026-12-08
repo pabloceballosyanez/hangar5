@@ -82,6 +82,12 @@ export default function StaffDetailPage() {
   const [editEmail, setEditEmail] = useState('');
   const [editRate, setEditRate] = useState<number | ''>(50);
   const [editActive, setEditActive] = useState(true);
+  /* ── Grado y acceso ─────────────────────────────────────────────────
+     La paga sale del grado, no del rol. Antes solo se podía asignar al
+     dar de alta a la persona: si ya existía, no había dónde cambiarlo. */
+  const [editGradoId, setEditGradoId] = useState('');
+  const [editTieneAcceso, setEditTieneAcceso] = useState(true);
+  const [grados, setGrados] = useState<{ id: string; nombre: string; diaNormal: number }[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -124,6 +130,14 @@ export default function StaffDetailPage() {
   }, [staffId]);
 
   useEffect(() => { loadStaff(); }, [loadStaff]);
+
+  /* Catálogo de grados para el selector. */
+  useEffect(() => {
+    fetch('/api/admin/restaurant/nomina/grados')
+      .then((r) => (r.ok ? r.json() : []))
+      .then((d) => setGrados(Array.isArray(d) ? d.filter((g: { activo: boolean }) => g.activo) : []))
+      .catch(() => setGrados([]));
+  }, []);
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -275,13 +289,42 @@ export default function StaffDetailPage() {
               </select>
             </div>
             <div>
-              <label className="block text-xs text-[var(--color-adp-tinta-2)] mb-1">Pago/hr (MXN)</label>
-              <input type="number" value={editRate} onChange={e => setEditRate(e.target.value === '' ? '' : Number(e.target.value))}
-                min={0} step={0.01}
-                className="w-full px-3 py-2 border border-[var(--color-adp-borde-2)] rounded-lg text-sm focus:ring-2 focus:ring-[var(--color-adp-pino)]/40 outline-none" />
+              <label className="block text-xs text-[var(--color-adp-tinta-2)] mb-1">Grado</label>
+              <select value={editGradoId} onChange={e => setEditGradoId(e.target.value)}
+                className="w-full px-3 py-2 border border-[var(--color-adp-borde-2)] rounded-lg text-sm bg-white focus:ring-2 focus:ring-[var(--color-adp-pino)]/40 outline-none">
+                <option value="">Sin grado</option>
+                {grados.map(g => (
+                  <option key={g.id} value={g.id}>
+                    {g.nombre}{g.diaNormal > 0 ? ` · $${(g.diaNormal / 100).toFixed(0)} el día` : ''}
+                  </option>
+                ))}
+              </select>
             </div>
-          </div>
-          <div className="grid grid-cols-2 gap-4">
+            </div>
+
+            {/* La paga viene del grado, no del rol. Sin grado asignado la
+              persona no se puede marcar en el registro diario. */}
+            <p className="text-[11px] text-[var(--color-adp-tinta-2)] -mt-2">
+            La paga sale del grado. El rol solo define a dónde entra en la app.
+            </p>
+
+            {/* Entra o no al sistema */}
+            <label className="flex items-start gap-3 cursor-pointer rounded-lg border border-[var(--color-adp-borde)] p-3">
+            <input
+              type="checkbox"
+              checked={editTieneAcceso}
+              onChange={e => setEditTieneAcceso(e.target.checked)}
+              className="mt-0.5 h-4 w-4 accent-[var(--color-adp-pino)]"
+            />
+            <span>
+              <span className="block text-sm font-medium text-[var(--color-adp-tinta)]">Entra al sistema</span>
+              <span className="block text-xs text-[var(--color-adp-tinta-2)]">
+                Apágalo para limpieza o mantenimiento: cobran nómina pero no usan la app.
+              </span>
+            </span>
+            </label>
+
+            <div className="grid grid-cols-2 gap-4">
             <div>
               <label className="block text-xs text-[var(--color-adp-tinta-2)] mb-1">Teléfono</label>
               <input type="tel" value={editPhone} onChange={e => setEditPhone(e.target.value)}
