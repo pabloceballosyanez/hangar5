@@ -262,9 +262,66 @@ export default function GradosPage() {
                 </div>
               )}
             </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
+            ))}
+
+            {/* ── Grado nuevo ─────────────────────────────────────────
+              Se crea vacío y luego se le ponen los montos, para no
+              tener que decidir los tres precios de golpe. */}
+            {creando ? (
+            <div className="space-y-2 rounded-lg border border-[var(--color-brass)] bg-[var(--color-ink-2)] px-3 py-3">
+              <input
+                type="text"
+                autoFocus
+                placeholder="Nombre del grado (Grado 5, Capitán, Limpieza…)"
+                value={nuevoNombre}
+                onChange={(e) => setNuevoNombre(e.target.value)}
+                className="h-11 w-full rounded-md border border-[var(--color-hair)] bg-white px-3 text-[14px] text-[var(--color-snow)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brass)]"
+              />
+              <input
+                type="password"
+                inputMode="numeric"
+                placeholder="PIN de autorización"
+                value={pin}
+                onChange={(e) => setPin(e.target.value)}
+                className="h-11 w-full rounded-md border border-[var(--color-hair)] bg-white px-3 text-[14px] text-[var(--color-snow)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brass)]"
+              />
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={crear}
+                  disabled={guardando || !nuevoNombre.trim() || !pin}
+                  className="h-11 flex-1 rounded-md bg-[var(--color-brass)] text-[14px] font-medium text-white disabled:opacity-40"
+                >
+                  {guardando ? 'Creando…' : 'Crear grado'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreando(false);
+                    setNuevoNombre('');
+                    setPin('');
+                  }}
+                  className="h-11 rounded-md border border-[var(--color-hair)] px-4 text-[14px] text-[var(--color-ash)]"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </div>
+            ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setCreando(true);
+                setPin('');
+                setError(null);
+              }}
+              className="h-12 w-full rounded-md border border-dashed border-[var(--color-hair)] text-[14px] text-[var(--color-ash)] hover:border-[var(--color-brass)] hover:text-[var(--color-brass)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brass)]"
+            >
+              + Crear un grado
+            </button>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
