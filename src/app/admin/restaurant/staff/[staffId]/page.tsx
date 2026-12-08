@@ -136,7 +136,15 @@ export default function StaffDetailPage() {
         body: JSON.stringify({
           name: editName.trim(),
           role: editRole,
-          pin: editPin.trim() || '0000',
+          /* ── El PIN sólo se manda si el usuario escribió uno ──────────
+             Antes decía `pin: editPin.trim() || '0000'`: si dejabas el
+             campo vacío —lo normal al cambiar un teléfono o un correo—
+             el PIN se sobreescribía con 0000. Cualquiera podía entrar
+             como esa persona.
+
+             Ausente = no tocar. El endpoint ya interpreta que si no
+             viene el campo, el PIN se queda como estaba. */
+          ...(editPin.trim() ? { pin: editPin.trim() } : {}),
           phone: editPhone.trim() || null,
           email: editEmail.trim() || null,
           hourlyRate: editRate === '' ? 0 : Number(editRate),

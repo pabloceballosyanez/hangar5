@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
+import { hashearPin, pinEsValido } from "@/lib/pines";
+import { verifyPassword } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -60,6 +62,39 @@ export async function PUT(req: NextRequest, { params }: Params) {
     if (data.email !== undefined) data.email = data.email || null;
     if (data.phone !== undefined) data.phone = data.phone || null;
     if (typeof data.hourlyRate === "number") data.hourlyRate = Math.round(data.hourlyRate * 100);
+
+    /* ── El PIN se hashea SIEMPRE al guardarlo ───────────────────────────
+       Antes el PUT guardaba `pin` tal cual, en texto plano. El login lo
+       aceptaba y lo migraba a hash en el siguiente acierto, pero hasta
+       entonces quedaba expuesto. Y combinado con el `|| '0000'` de la
+       pantalla, cualquier edición de ficha (teléfono, correo) dejaba el
+       PIN en "0000" legible.
+
+       Ahora: si el campo viene vacío, se descarta y el PIN no se toca.
+       Si viene con valor, se valida y se guarda hasheado. */
+    if (data.pin !== undefined) {
+      const pinTexto = typeof data.pin === "string" ? data.pin.trim() : "";
+      if (!pinTexto) {
+        delete data.pin;
+      } else {
+        const val = pinEsValido(pinTexto);
+        if (!val.ok) {
+          return NextResponse.json({ error: val.motivo ?? "PIN inválido" }, { status: 400 });
+        }
+        const enUso = await prisma.staff.findMany({
+          where: { id: { not: staffId }, pin: { not: null } },
+          select: { pin: true },
+        });
+        const hashes = enUso.map((s) => s.pin!).filter(Boolean);
+        if (hashes.some((h) => h === pinTexto || verifyPassword(pinTexto, h))) {
+          return NextResponse.json(
+            { error: "Ese PIN ya lo usa otra persona. Elige otro." },
+            { status: 409 }
+          );
+        }
+        data.pin = hashearPin(pinTexto);
+      }
+    }
 
     const updated = await prisma.staff.update({
       where: { id: staffId },
