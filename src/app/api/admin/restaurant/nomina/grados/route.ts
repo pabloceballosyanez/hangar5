@@ -121,3 +121,57 @@ export async function PUT(req: NextRequest) {
   const grado = await prisma.gradoNomina.update({ where: { id }, data: datos });
   return NextResponse.json(grado);
 }
+
+/**
+ * DELETE: borrar un grado.
+ *
+ * ── Por qué con tanta guarda ────────────────────────────────────────────
+ * Un grado tiene días trabajados colgando. Si se borra el grado, el
+ * `onDelete: SetNull` deja esos días con gradoId vacío — y aunque el monto
+ * congelado se conserva, el historial pierde con qué grado se pagó.
+ *
+ * Por eso se niega a borrar si:
+ *   1. Alguien lo tiene asignado ahora mismo.
+ *   2. Hay días trabajados registrados con él.
+ *
+ * El caso legítimo es borrar un grado creado por error y que nunca se usó,
+ * (como el "Prueba" que creé al verificar la API). Para lo demás, se
+ * desactiva en vez de borrarse.
+ */
+export async function DELETE(req: NextRequest) {
+  const body = await req.json().catch(() => ({}));
+  const { id, pin } = body ?? {};
+  if (!id) return NextResponse.json({ error: "Falta el grado" }, { status: 400 });
+
+  const auth = await autorizarSupervisor(pin ?? "");
+  if (!auth.ok) return NextResponse.json({ error: auth.motivo }, { status: 403 });
+
+  const grado = await prisma.gradoNomina.findUnique({
+    where: { id },
+    include: { _count: { select: { personas: true, dias: true } } },
+  });
+  if (!grado) return NextResponse.json({ error: "Ese grado no existe" }, { status: 404 });
+
+  if (grado._count.personas > 0) {
+    return NextResponse.json(
+      {
+        error: `${grado.nombre} lo tienen ${grado._count.personas} ${
+          grado._count.personas === 1 ? "persona" : "personas"
+        }. Cámbiales el grado antes de borrarlo.`,
+      },
+      { status: 409 }
+    );
+  }
+
+  if (grado._count.dias > 0) {
+    return NextResponse.json(
+      {
+        error: `Hay ${grado._count.dias} días registrados con este grado. Desactívalo en vez de borrarlo, para no perder el historial.`,
+      },
+      { status: 409 }
+    );
+  }
+
+  await prisma.gradoNomina.delete({ where: { id } });
+  return NextResponse.json({ ok: true, nombre: grado.nombre });
+}
