@@ -40,7 +40,8 @@ export async function autorizarSupervisor(clave: string): Promise<Autorizacion> 
   }
 
   const candidatos = await prisma.staff.findMany({
-    where: { isActive: true, pin: { not: null } },
+    /* Un externo sin acceso nunca autoriza nada, aunque tuviera PIN. */
+    where: { isActive: true, tieneAcceso: true, pin: { not: null } },
     select: { id: true, name: true, role: true, pin: true },
   });
 

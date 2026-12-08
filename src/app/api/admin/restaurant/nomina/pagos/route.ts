@@ -163,3 +163,68 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "No se pudo registrar el pago" }, { status: 500 });
   }
 }
+
+/**
+ * DELETE: anular un pago mal registrado.
+ *
+ * ── Por qué existe ──────────────────────────────────────────────────────
+ * El sistema ya le decía al usuario «ese día ya se pagó, anula el pago
+ * primero», pero ese botón no existía. Si alguien registraba un pago con el
+ * monto equivocado o a la persona equivocada, quedaba atrapado en la base
+ * y los días no se podían corregir.
+ *
+ * ── Qué hace ────────────────────────────────────────────────────────────
+ * Desliga los días que cubría el pago (vuelven a quedar pendientes) y borra
+ * el pago. No toca los montos de los días: siguen valiendo lo que valían.
+ *
+ * Pide PIN de supervisor: mover dinero hacia atrás es tan delicado como
+ * moverlo hacia adelante.
+ */
+const anularSchema = z.object({
+  pagoId: z.string().min(1),
+  pin: z.string().min(1, "Falta el PIN de autorización"),
+  motivo: z.string().trim().min(3, "Escribe por qué se anula"),
+});
+
+export async function DELETE(req: NextRequest) {
+  const cuerpo = await req.json().catch(() => ({}));
+  const parseo = anularSchema.safeParse(cuerpo);
+  if (!parseo.success) {
+    return NextResponse.json(
+      { error: parseo.error.issues[0]?.message ?? "Faltan datos" },
+      { status: 400 }
+    );
+  }
+  const { pagoId, pin, motivo } = parseo.data;
+
+  const auth = await autorizarSupervisor(pin);
+  if (!auth.ok) return NextResponse.json({ error: auth.motivo }, { status: 403 });
+
+  const pago = await prisma.pagoStaff.findUnique({
+    where: { id: pagoId },
+    include: { staff: { select: { name: true } } },
+  });
+  if (!pago) return NextResponse.json({ error: "Ese pago no existe" }, { status: 404 });
+
+  /* Todo en una transacción: si falla el borrado, los días no se desligan. */
+  const diasLiberados = await prisma.$transaction(async (tx) => {
+    const { count } = await tx.diaTrabajado.updateMany({
+      where: { pagoId },
+      data: { pagoId: null },
+    });
+    await tx.pagoStaff.delete({ where: { id: pagoId } });
+    return count;
+  });
+
+  console.log(
+    `[nomina] Pago anulado: ${pago.staff.name} $${(pago.monto / 100).toFixed(2)} ` +
+      `(${diasLiberados} días) por ${auth.nombre}. Motivo: ${motivo}`
+  );
+
+  return NextResponse.json({
+    ok: true,
+    diasLiberados,
+    monto: pago.monto,
+    persona: pago.staff.name,
+  });
+}

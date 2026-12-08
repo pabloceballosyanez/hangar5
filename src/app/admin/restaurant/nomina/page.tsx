@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { diaClaveMx } from '@/lib/fechas-mx';
 
 /**
@@ -69,6 +69,8 @@ interface Persona {
   id: string;
   name: string;
   role: string;
+  isActive?: boolean;
+  tieneAcceso?: boolean;
 }
 
 export default function NominaPage() {
@@ -192,6 +194,27 @@ export default function NominaPage() {
   };
 
   const pendientesDe = (staffId: string) => dias.filter((d) => d.staffId === staffId && !d.pagado);
+
+  /* ── Quiénes tienen algo que cobrar ──────────────────────────────────
+     Antes se recorrían solo los staff ACTIVOS. Si a alguien lo desactivaban
+     al renunciar y todavía tenía días sin pagar, su deuda desaparecía de la
+     pantalla y nunca se le pagaba.
+
+     Ahora: toda persona con días pendientes, esté activa o no. El nombre
+     se busca en el catálogo completo; si no aparece (caso raro, borrada),
+     se usa un texto genérico en vez de perder el renglón. */
+  const conPendientes = useMemo(() => {
+    const ids = [...new Set(dias.filter((d) => !d.pagado).map((d) => d.staffId))];
+    return ids.map((id) => {
+      const persona = staff.find((s) => s.id === id);
+      return {
+        id,
+        name: persona?.name ?? 'Persona dada de baja',
+        activo: persona?.isActive ?? false,
+        pendientes: pendientesDe(id),
+      };
+    }).sort((a, b) => a.name.localeCompare(b.name));
+  }, [dias, staff]);
 
   const abrirCierre = (staffId: string) => {
     const pend = pendientesDe(staffId);

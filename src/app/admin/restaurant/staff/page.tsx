@@ -5,8 +5,10 @@ import { BotonPin } from "./BotonPin";
 export const dynamic = "force-dynamic";
 
 export default async function StaffPage() {
+  /* Con su grado: la paga sale de ahí, no del rol. */
   const staff = await prisma.staff.findMany({
-    orderBy: { name: "asc" },
+    include: { grado: { select: { nombre: true, diaNormal: true } } },
+    orderBy: [{ tieneAcceso: "desc" }, { name: "asc" }],
   });
 
   const roleLabel: Record<string, string> = {

@@ -39,7 +39,10 @@ export async function POST(req: NextRequest) {
 
     const staff = await prisma.staff.findUnique({ where: { id: staffId } });
 
-    if (!staff || !staff.isActive) {
+    /* tieneAcceso debe ser true: el handyman y la limpieza viven en Staff
+       para la nómina, pero no pueden entrar al sistema aunque alguien
+       mande su staffId a mano. */
+    if (!staff || !staff.isActive || !staff.tieneAcceso) {
       return NextResponse.json({ error: "Usuario no encontrado o inactivo" }, { status: 401 });
     }
 

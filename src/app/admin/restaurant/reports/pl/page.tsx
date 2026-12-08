@@ -12,7 +12,15 @@ interface PLReport {
     ingredients: number;
     labor: number;
     laborHours: number;
-    laborDetalle?: { dias: number; pagado: number; pendiente: number };
+    laborDetalle?: {
+      dias: number;
+      pagado: number;
+      pendiente: number;
+      equipo?: number;
+      equipoDias?: number;
+      apoyo?: number;
+      apoyoDias?: number;
+    };
     fixed: number;
     fixedBreakdown: { id: string; description: string; amount: number; category: string }[];
   };
@@ -379,6 +387,36 @@ export default async function PLPage({
                   : `${report.costs.laborHours} hrs`
               }
             />
+
+            {/* ── Desglose por área ────────────────────────────────────
+                El handyman y la limpieza sostienen las cabañas y las
+                instalaciones, no la cocina. Si su sueldo se queda dentro
+                de "mano de obra" a secas, el restaurante parece 13 puntos
+                más caro de operar de lo que es.
+
+                El total de arriba NO cambia: sigue sumando todo. Esto
+                solo muestra de dónde viene, para saber qué cuesta de
+                verdad operar cada área. */}
+            {report.costs.laborDetalle &&
+              report.costs.laborDetalle.dias > 0 &&
+              (report.costs.laborDetalle.equipoDias ?? 0) > 0 && (
+                <>
+                  <PLRow
+                    label="Equipo del restaurante"
+                    value={-(report.costs.laborDetalle.equipo ?? 0)}
+                    subtitle={`${report.costs.laborDetalle.equipoDias} días`}
+                    indent
+                  />
+                  {(report.costs.laborDetalle.apoyoDias ?? 0) > 0 && (
+                    <PLRow
+                      label="Apoyo y mantenimiento"
+                      value={-(report.costs.laborDetalle.apoyo ?? 0)}
+                      subtitle={`${report.costs.laborDetalle.apoyoDias} días · cabañas y limpieza`}
+                      indent
+                    />
+                  )}
+                </>
+              )}
 
             {/* Fixed expenses breakdown */}
             {report.costs.fixedBreakdown.length > 0 && (

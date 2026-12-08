@@ -30,7 +30,13 @@ const staffSchema = z.object({
   email: z.string().email("Email inválido").optional().nullable().or(z.literal("")),
   hourlyRate: z.number().min(0).default(0),
   isActive: z.boolean().optional(),
-});
+  /* Quién puede entrar al sistema. false = trabaja en el Hangar y cobra
+     nómina, pero no aparece en /login ni tiene PIN (handyman, limpieza). */
+  tieneAcceso: z.boolean().optional(),
+  puesto: z.string().trim().max(60).optional().nullable(),
+  /* La paga sale del grado, no del rol. */
+  gradoId: z.string().optional().nullable(),
+  });
 
 export async function POST(req: NextRequest) {
   try {
@@ -40,7 +46,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
     }
 
-    const { id, name, role, pin, phone, email, hourlyRate, isActive } = parsed.data;
+    const { id, name, role, pin, phone, email, hourlyRate, isActive, tieneAcceso, puesto, gradoId } = parsed.data;
 
     if (id) {
       const u = await prisma.staff.update({
@@ -65,12 +71,17 @@ export async function POST(req: NextRequest) {
       data: {
         name,
         role,
-        pin: hashearPin(pinFinal),
-        debeCambiarPin: !pin, // si no lo eligió el admin, que lo elija quien lo use
+        debeCambiarPin: (tieneAcceso ?? true) && !pin, // si no lo eligió el admin, que lo elija quien lo use
         pinActualizadoAt: new Date(),
         phone: phone ?? null,
         email: email || null,
         hourlyRate,
+        tieneAcceso: tieneAcceso ?? true,
+        puesto: puesto || null,
+        gradoId: gradoId || null,
+        /* Sin acceso al sistema no necesita PIN: nunca va a iniciar sesión.
+           Guardarlo vacío evita que aparezca en el picker de /login. */
+        pin: (tieneAcceso ?? true) ? hashearPin(pinFinal) : null,
       },
     });
 

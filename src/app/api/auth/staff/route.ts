@@ -19,7 +19,10 @@ export const dynamic = "force-dynamic";
  */
 export async function GET() {
   const staff = await prisma.staff.findMany({
-    where: { isActive: true },
+    /* tieneAcceso:false = trabaja en el Hangar y cobra nómina, pero no
+       entra al sistema (handyman, limpieza). No debe aparecer como botón
+       en la pantalla de PIN de las tablets. */
+    where: { isActive: true, tieneAcceso: true },
     select: { id: true, name: true, role: true },
     orderBy: { name: "asc" },
   });

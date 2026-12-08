@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 
@@ -23,6 +23,24 @@ export default function NuevoStaffPage() {
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [hourlyRate, setHourlyRate] = useState<number | ''>(50);
+  /* ── Acceso al sistema y grado ──────────────────────────────────────
+     Pablo: «los roles definen quién entra al sistema… otros roles que
+     vayamos creando deberían ser definidos con o sin acceso».
+
+     El handyman y la limpieza trabajan en el Hangar y cobran nómina, pero
+     no usan tablets. Para ellos se apaga "tiene acceso": no aparecen en
+     /login, no tienen PIN y no pueden autorizar nada. */
+  const [tieneAcceso, setTieneAcceso] = useState(true);
+  const [puesto, setPuesto] = useState('');
+  const [grados, setGrados] = useState<{ id: string; nombre: string }[]>([]);
+  const [gradoId, setGradoId] = useState('');
+
+  useEffect(() => {
+    fetch('/api/admin/restaurant/nomina/grados')
+      .then((r) => (r.ok ? r.json() : []))
+      .then((d) => setGrados(Array.isArray(d) ? d.filter((g: { activo: boolean }) => g.activo) : []))
+      .catch(() => setGrados([]));
+  }, []);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -75,6 +93,64 @@ export default function NuevoStaffPage() {
             className="w-full border border-[var(--color-adp-borde-2)] rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-[var(--color-adp-pino)]/40 focus:border-[var(--color-adp-info)] outline-none"
             placeholder="Ej: Ana López"
           />
+        </div>
+
+        {/* ── Acceso al sistema ────────────────────────────────────────
+            Los roles definen quién entra. El handyman y la limpieza
+            trabajan en el Hangar y cobran nómina, pero no usan tablets:
+            con esto apagado no aparecen en /login ni tienen PIN. */}
+        <div className="rounded-lg border border-[var(--color-adp-borde)] p-3">
+          <label className="flex items-start gap-3 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={tieneAcceso}
+              onChange={(e) => setTieneAcceso(e.target.checked)}
+              className="mt-0.5 h-4 w-4 accent-[var(--color-adp-pino)]"
+            />
+            <span>
+              <span className="block text-sm font-medium text-[var(--color-adp-tinta)]">
+                Entra al sistema
+              </span>
+              <span className="block text-xs text-[var(--color-adp-tinta-2)]">
+                Apágalo para quien trabaja con nosotros pero no usa la app
+                (limpieza, mantenimiento). Cobra nómina igual.
+              </span>
+            </span>
+          </label>
+          {!tieneAcceso && (
+            <div className="mt-3">
+              <label className="block text-sm font-medium text-[var(--color-adp-tinta)] mb-1">
+                Oficio
+              </label>
+              <input
+                type="text"
+                value={puesto}
+                onChange={(e) => setPuesto(e.target.value)}
+                placeholder="Limpieza, mantenimiento, jardinería…"
+                className="w-full border border-[var(--color-adp-borde-2)] rounded-lg px-3 py-2 text-sm"
+              />
+            </div>
+          )}
+        </div>
+
+        {/* ── Grado: de aquí sale la paga ───────────────────────────── */}
+        <div>
+          <label className="block text-sm font-medium text-[var(--color-adp-tinta)] mb-1">
+            Grado
+          </label>
+          <select
+            value={gradoId}
+            onChange={(e) => setGradoId(e.target.value)}
+            className="w-full border border-[var(--color-adp-borde-2)] rounded-lg px-3 py-2 text-sm bg-white"
+          >
+            <option value="">Sin grado (no se puede marcar en nómina)</option>
+            {grados.map((g) => (
+              <option key={g.id} value={g.id}>{g.nombre}</option>
+            ))}
+          </select>
+          <p className="mt-1 text-xs text-[var(--color-adp-tinta-2)]">
+            La paga viene del grado, no del rol.
+          </p>
         </div>
 
         <div>

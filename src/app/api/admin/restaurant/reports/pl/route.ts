@@ -171,20 +171,42 @@ export async function GET(req: NextRequest) {
     const inicioMes = `${monthParam}-01`;
     const finMes = `${monthParam}-31`;
 
+    /* ── Nómina del mes, separada por quién la genera ────────────────
+       El total sigue sumando todo: no se esconde dinero. Pero se
+       distingue el equipo del restaurante del apoyo (limpieza, handyman,
+       mantenimiento de cabañas).
+
+       Por qué importa: si el handyman arregla las cabañas y su sueldo
+       aparece dentro de la mano de obra del restaurante, el restaurante
+       se ve 13 puntos más caro de operar de lo que es. Con el desglose,
+       ese dinero sabe a qué área pertenece.
+
+       El criterio es `Staff.tieneAcceso`: quien entra al sistema es
+       equipo operativo del restaurante; quien no, es apoyo. */
     const [diasPagados, diasPendientes] = await Promise.all([
       prisma.diaTrabajado.findMany({
         where: { fecha: { gte: inicioMes, lte: finMes }, pagoId: { not: null } },
-        select: { monto: true, turno: true },
+        select: { monto: true, turno: true, staff: { select: { tieneAcceso: true } } },
       }),
       prisma.diaTrabajado.findMany({
         where: { fecha: { gte: inicioMes, lte: finMes }, pagoId: null },
-        select: { monto: true, turno: true },
+        select: { monto: true, turno: true, staff: { select: { tieneAcceso: true } } },
       }),
     ]);
+
+    const todos = [...diasPagados, ...diasPendientes];
 
     const nominaPagada = diasPagados.reduce((s, d) => s + d.monto, 0);
     const nominaPendiente = diasPendientes.reduce((s, d) => s + d.monto, 0);
     const nominaTotal = nominaPagada + nominaPendiente;
+
+    /* Desglose por área. Los días viejos sin staff (no debería haber)
+       cuentan como equipo para no perderlos. */
+    const equipoDias = todos.filter((d) => d.staff?.tieneAcceso !== false);
+    const apoyoDias = todos.filter((d) => d.staff?.tieneAcceso === false);
+
+    const nominaEquipo = equipoDias.reduce((s, d) => s + d.monto, 0);
+    const nominaApoyo = apoyoDias.reduce((s, d) => s + d.monto, 0);
 
     /* Si hay días marcados, esa es la cifra real de mano de obra: el
        cálculo por hora queda como referencia y no se suma dos veces. */
@@ -226,6 +248,13 @@ export async function GET(req: NextRequest) {
           diasPendientes: diasPendientes.length,
           pagado: centsDisplay(nominaPagada),
           pendiente: centsDisplay(nominaPendiente),
+          /* Desglose por área: el restaurante paga a su equipo y también
+             el apoyo (limpieza, mantenimiento de cabañas). El total de
+             arriba sigue sumando todo. */
+          equipo: centsDisplay(nominaEquipo),
+          equipoDias: equipoDias.length,
+          apoyo: centsDisplay(nominaApoyo),
+          apoyoDias: apoyoDias.length,
         },
         fixed: centsDisplay(fixedTotal),
         fixedBreakdown: fixedExpenses.map((fe) => ({

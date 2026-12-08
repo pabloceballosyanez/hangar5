@@ -554,6 +554,50 @@ model ServicioCuenta {
    ─────────────────────────────────────────────────────────────────────── */
 
 /// Tarifa por puesto y por tipo de turno.
+/* ═══════════════════════════════════════════════════════════════════════
+   GRADOS DE NÓMINA
+   ═══════════════════════════════════════════════════════════════════════
+
+   Pablo: «Vamos a crear grados dentro de los roles. Entonces la paga la
+   define el grado, no el rol. Los roles definen quien entra al sistema.»
+
+   Antes la tarifa colgaba del rol (TarifaPuesto): todos los meseros ganaban
+   lo mismo. Ahora hay grados: «Grado 1», «Grado 2», «Grado 3»... y cada uno
+   tiene sus tres montos por turno. Dos meseros pueden estar en grados
+   distintos y ganar distinto.
+
+   El nombre es LIBRE a propósito. Los grados son un escalón salarial, no un
+   permiso: no necesitan corresponder a un rol del sistema. Así el handyman
+   o la persona de limpieza pueden tener su grado sin inventarles un rol de
+   aplicación que no les corresponde. */
+model GradoNomina {
+  id        String   @id @default(cuid())
+
+  /* Nombre visible: «Grado 1», «Grado 2»… o el que Pablo prefiera. */
+  nombre    String   @unique
+
+  /* Opcional, para ordenar en pantalla: «Operación», «Cocina», «Apoyo».
+     No afecta la paga, solo cómo se agrupa la lista. */
+  grupo     String?
+  orden     Int      @default(0)
+
+  /* Centavos. 0 = ese turno no aplica para este grado (el botón queda
+     deshabilitado en el registro diario, para no marcar días en $0). */
+  medioDia     Int   @default(0)
+  diaNormal    Int   @default(0)
+  diaExtendido Int   @default(0)
+
+  activo    Boolean  @default(true)
+  notas     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  personas  Staff[]
+  dias      DiaTrabajado[]
+
+  @@index([activo, orden])
+}
+
 model TarifaPuesto {
   id        String   @id @default(cuid())
   rol       String   @unique // MESERO | COCINERO | BAR | GERENTE | ...
@@ -579,6 +623,14 @@ model DiaTrabajado {
   turno     String   // "MEDIO_DIA" | "NORMAL" | "EXTENDIDO"
   rolAlMomento String // el puesto que tenía ese día (por si cambia después)
 
+  /* Grado con el que se pagó ese día. Se congela igual que el monto: si
+     mañana a esta persona le suben el grado, los días ya marcados siguen
+     mostrando con qué grado se pagaron. Nullable porque los días viejos
+     (anteriores a los grados) se pagaron por rol. */
+  gradoId       String?
+  grado         GradoNomina? @relation(fields: [gradoId], references: [id], onDelete: SetNull)
+  gradoNombreAlMomento String?
+
   /* Monto CONGELADO en centavos al momento de marcarlo. Si mañana sube la
      tarifa, este día conserva lo que valía cuando se trabajó. */
   monto     Int
@@ -590,7 +642,12 @@ model DiaTrabajado {
   notas     String?
   createdAt DateTime @default(now())
 
-  @@unique([staffId, fecha, turno]) // una persona no trabaja dos veces el mismo turno el mismo día
+  /* Una persona no trabaja dos veces el mismo turno el mismo día.
+     El registro diario usa tres botones EXCLUYENTES, así que en la
+     práctica un día = un turno. La restricción vieja permitía marcar
+     medio día + normal el mismo día; se conserva para no romper los
+     datos existentes, pero la pantalla nueva no lo permite. */
+  @@unique([staffId, fecha, turno])
   @@index([fecha])
   @@index([pagoId])
 }
@@ -841,8 +898,29 @@ model Staff {
   email      String?
   hourlyRate Int          @default(0)
   isActive   Boolean      @default(true)
+
+  /* ── Quién entra al sistema ─────────────────────────────────────────
+     Pablo: «los roles definen quién entra al sistema. Los roles actuales
+     entran, otros roles que vayamos creando deberían ser definidos con o
+     sin acceso.»
+
+     false = trabaja en el Hangar y cobra nómina, pero NO aparece en
+     /login, no tiene PIN y no tiene permisos: el handyman, la limpieza,
+     un eventual. Sigue viviendo en Staff para que sus días trabajados y
+     sus pagos no se bifurquen en otra tabla. */
+  tieneAcceso Boolean     @default(true)
+
+  /* Oficio visible para quien no tiene rol de app («Limpieza»,
+     «Mantenimiento»). Para internos queda null y se usa su rol. */
+  puesto     String?
+
+  /* La paga SALE DE AQUÍ. null mientras no se le asigne grado. */
+  gradoId    String?
+  grado      GradoNomina? @relation(fields: [gradoId], references: [id], onDelete: SetNull)
+
   createdAt  DateTime     @default(now())
   updatedAt  DateTime     @updatedAt
+
   shifts     StaffShift[]
   clocks     StaffClock[]
   /* Nómina: los días que trabajó y las semanas que se le pagaron. */
