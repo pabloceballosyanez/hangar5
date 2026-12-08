@@ -61,6 +61,22 @@ const TURNO: Record<string, string> = {
   EXTENDIDO: 'Extendido',
 };
 
+
+/* ── Leer la respuesta sin reventar ──────────────────────────────────
+   Si la sesión venció, el middleware redirige al login y devuelve HTML.
+   `res.json()` sobre HTML lanza "Unexpected token 'doctype'… invalid
+   json", que no le dice nada al usuario. */
+async function leerJson(res: Response): Promise<any> {
+  const tipo = res.headers.get('content-type') ?? '';
+  if (!tipo.includes('application/json')) {
+    if (res.status === 401 || res.status === 403 || res.redirected || res.url.includes('/login')) {
+      throw new Error('Tu sesión venció. Vuelve a entrar.');
+    }
+    throw new Error(`El servidor respondió algo inesperado (${res.status}). Recarga la página.`);
+  }
+  return res.json();
+}
+
 function pesos(centavos: number) {
   return `$${(centavos / 100).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
@@ -171,8 +187,8 @@ export default function NominaReportesPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ staffId: pagandoA, desde, hasta, metodo, pin }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? 'No se pudo registrar el pago');
+      const data = await leerJson(res);
+      if (!res.ok) throw new Error(data?.error ?? 'No se pudo registrar el pago');
       setAviso(`Pago registrado · ${pesos(data.monto ?? data.total ?? 0)}`);
       setPagandoA(null);
       await cargar();

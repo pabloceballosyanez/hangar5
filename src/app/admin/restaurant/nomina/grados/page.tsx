@@ -29,6 +29,23 @@ interface Grado {
   personas: number;
 }
 
+
+/* ── Leer la respuesta sin reventar ──────────────────────────────────
+   Si la sesión venció, el middleware redirige al login y devuelve HTML.
+   `res.json()` sobre HTML lanza "Unexpected token 'doctype'… invalid
+   json", que no le dice nada al usuario. Este helper detecta el caso y
+   responde algo entendible. */
+async function leerJson(res: Response): Promise<Record<string, unknown>> {
+  const tipo = res.headers.get('content-type') ?? '';
+  if (!tipo.includes('application/json')) {
+    if (res.status === 401 || res.status === 403 || res.redirected || res.url.includes('/login')) {
+      throw new Error('Tu sesión venció. Vuelve a entrar.');
+    }
+    throw new Error(`El servidor respondió algo inesperado (${res.status}). Recarga la página.`);
+  }
+  return res.json();
+}
+
 function pesos(centavos: number) {
   return `$${(centavos / 100).toLocaleString('es-MX', { maximumFractionDigits: 0 })}`;
 }
@@ -93,8 +110,8 @@ export default function GradosPage() {
           pin,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? 'No se pudo crear');
+      const data = await leerJson(res);
+      if (!res.ok) throw new Error((data.error as string) ?? 'No se pudo crear');
       setAviso(`${nuevoNombre.trim()} creado. Ahora ponle los montos.`);
       setNuevoNombre('');
       setCreando(false);
@@ -123,8 +140,8 @@ export default function GradosPage() {
           pin,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? 'No se pudo guardar');
+      const data = await leerJson(res);
+      if (!res.ok) throw new Error((data.error as string) ?? 'No se pudo guardar');
       setAviso(`${g.nombre} actualizado`);
       setEditando(null);
       await cargar();

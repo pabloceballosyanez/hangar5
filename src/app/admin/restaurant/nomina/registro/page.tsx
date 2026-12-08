@@ -59,6 +59,22 @@ const ROL_LEGIBLE: Record<string, string> = {
   BAR: 'Barra',
 };
 
+
+/* ── Leer la respuesta sin reventar ──────────────────────────────────
+   Si la sesión venció, el middleware redirige al login y devuelve HTML.
+   `res.json()` sobre HTML lanza "Unexpected token 'doctype'… invalid
+   json", que no le dice nada al usuario. */
+async function leerJson(res: Response): Promise<any> {
+  const tipo = res.headers.get('content-type') ?? '';
+  if (!tipo.includes('application/json')) {
+    if (res.status === 401 || res.status === 403 || res.redirected || res.url.includes('/login')) {
+      throw new Error('Tu sesión venció. Vuelve a entrar.');
+    }
+    throw new Error(`El servidor respondió algo inesperado (${res.status}). Recarga la página.`);
+  }
+  return res.json();
+}
+
 function pesos(centavos: number) {
   return `$${(centavos / 100).toLocaleString('es-MX', { maximumFractionDigits: 0 })}`;
 }
@@ -105,8 +121,8 @@ export default function NominaPage() {
       const res = await fetch(`/api/admin/restaurant/nomina/dias/lote?fecha=${f}`, {
         cache: 'no-store',
       });
-      if (!res.ok) throw new Error('No se pudo cargar la lista');
-      const data = await res.json();
+      const data = await leerJson(res);
+      if (!res.ok) throw new Error(data?.error ?? 'No se pudo cargar la lista');
       setPersonas(data.personas ?? []);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Error al cargar');
@@ -163,8 +179,8 @@ export default function NominaPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ fecha, registros }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? 'No se pudo registrar');
+      const data = await leerJson(res);
+      if (!res.ok) throw new Error(data?.error ?? 'No se pudo registrar');
       setAviso(
         `${data.personas} ${data.personas === 1 ? 'persona' : 'personas'} registrada${
           data.personas === 1 ? '' : 's'
