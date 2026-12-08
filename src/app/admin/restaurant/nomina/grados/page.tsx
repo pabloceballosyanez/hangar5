@@ -46,6 +46,10 @@ export default function GradosPage() {
   const [pin, setPin] = useState('');
   const [guardando, setGuardando] = useState(false);
 
+  /* Alta de un grado nuevo. */
+  const [creando, setCreando] = useState(false);
+  const [nuevoNombre, setNuevoNombre] = useState('');
+
   const cargar = useCallback(async () => {
     setCargando(true);
     try {
@@ -72,6 +76,36 @@ export default function GradosPage() {
     });
     setPin('');
     setError(null);
+  }
+
+  async function crear() {
+    setGuardando(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/admin/restaurant/nomina/grados', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          nombre: nuevoNombre.trim(),
+          medioDia: 0,
+          diaNormal: 0,
+          diaExtendido: 0,
+          pin,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? 'No se pudo crear');
+      setAviso(`${nuevoNombre.trim()} creado. Ahora ponle los montos.`);
+      setNuevoNombre('');
+      setCreando(false);
+      setPin('');
+      await cargar();
+      setTimeout(() => setAviso(null), 4000);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Error');
+    } finally {
+      setGuardando(false);
+    }
   }
 
   async function guardar(g: Grado) {
