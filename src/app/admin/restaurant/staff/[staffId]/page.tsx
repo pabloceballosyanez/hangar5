@@ -163,10 +163,25 @@ export default function StaffDetailPage() {
           email: editEmail.trim() || null,
           hourlyRate: editRate === '' ? 0 : Number(editRate),
           isActive: editActive,
-        }),
-      });
-      if (!res.ok) throw new Error('Error al guardar');
-      await loadStaff();
+          /* La paga sale del grado: sin esto el selector de la pantalla
+             no guardaba nada. */
+          gradoId: editGradoId || null,
+          tieneAcceso: editTieneAcceso,
+          }),
+          });
+          /* El mensaje del servidor dice qué pasó (PIN duplicado, datos
+          inválidos). Antes se tiraba y solo se veía "Error al guardar". */
+          if (!res.ok) {
+          const tipo = res.headers.get('content-type') ?? '';
+          if (tipo.includes('application/json')) {
+          const data = await res.json();
+          throw new Error(data.error ?? `Error al guardar (${res.status})`);
+          }
+          throw new Error(res.redirected || res.status === 401
+          ? 'Tu sesión venció. Vuelve a entrar.'
+          : `Error al guardar (${res.status})`);
+          }
+          await loadStaff();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Error');
     } finally {
