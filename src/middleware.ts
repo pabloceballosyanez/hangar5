@@ -114,6 +114,12 @@ function zonaDeApiRestaurant(pathname: string) {
     return "configuracion" as const;
   }
 
+  /* La API del dashboard vive en /api/admin/reportes, fuera del prefijo
+     /api/admin/restaurant. Sin esto cae en el bloque genérico de admin. */
+  if (pathname.startsWith("/api/admin/reportes")) {
+    return "reportes" as const;
+  }
+
   return zonaDeRuta(pathname.replace("/api/admin/restaurant", "/admin/restaurant"));
 }
 
