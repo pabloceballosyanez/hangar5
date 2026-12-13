@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { IconoBolsa, IconoReloj } from '@/components/pedir/IconosPedir';
+import { horaMx } from '@/lib/fechas-mx';
 
 /**
  * Barra del Café del Despegue.
@@ -742,8 +743,7 @@ function Ventas() {
   const pesos = (c: number) =>
     new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(c / 100);
 
-  const hora = (iso: string) =>
-    new Date(iso).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+  const hora = (iso: string) => horaMx(iso);
 
   const metodo = (m: string | null) =>
     m === 'CASH' ? 'Efectivo'

@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { prisma } from "@/lib/prisma";
 import { validateAdminSession, leerStaffDesdeToken, STAFF_COOKIE } from "@/lib/auth";
 import { puede } from "@/lib/permisos";
+import { horaMx } from "@/lib/fechas-mx";
 import Link from "next/link";
 
 export const dynamic = "force-dynamic";
@@ -214,6 +215,7 @@ export default async function RestaurantDashboardPage() {
             year: "numeric",
             month: "long",
             day: "numeric",
+            timeZone: "America/Mexico_City",
           })}
         </span>
       </div>
@@ -406,10 +408,7 @@ export default async function RestaurantDashboardPage() {
                           {order.orderItems.map((i) => i.menuItem.name).join(", ")}
                         </p>
                         <p className="text-xs text-[var(--color-adp-tinta-2)]">
-                          {order.createdAt.toLocaleTimeString("es-MX", {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
+                          {horaMx(order.createdAt)}
                         </p>
                       </div>
                     </div>

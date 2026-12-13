@@ -192,6 +192,10 @@ export function middleware(req: NextRequest) {
   // inventario. Es el mismo criterio que ya usa el Modo Solo, pero con
   // el rol del barista en vez del admin.
   if (pathname.startsWith("/cafe") || pathname.startsWith("/api/cafe")) {
+    const adminToken = req.cookies.get(ADMIN_COOKIE)?.value;
+    if (isAdminCookie(adminToken)) {
+      return NextResponse.next();
+    }
     const staffToken = req.cookies.get(STAFF_COOKIE)?.value;
     if (isStaffCookie(staffToken)) {
       return NextResponse.next();

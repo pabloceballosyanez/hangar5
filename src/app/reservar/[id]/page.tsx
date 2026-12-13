@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
+import { diaLargoMx } from "@/lib/fechas-mx";
 
 function fmt(c: number) { return (c / 100).toLocaleString("es-MX"); }
 
@@ -66,7 +67,7 @@ export default async function Page({ params, searchParams }: {
           <h2 className="text-2xl font-serif text-snow mb-4">{booking.item.name}</h2>
           <p className="text-sm text-ash">{booking.customerName} · {booking.customerEmail}</p>
           <p className="text-sm text-brass my-2">
-            {new Date(booking.startDate).toLocaleDateString("es-MX", { weekday:"long", day:"numeric", month:"long" })} → {new Date(booking.endDate).toLocaleDateString("es-MX", { weekday:"long", day:"numeric", month:"long" })}
+            {diaLargoMx(booking.startDate)} → {diaLargoMx(booking.endDate)}
           </p>
           <p className="text-xs text-brass/60">{days} {unit} · {booking.guests} {booking.guests === 1 ? "persona" : "personas"}</p>
           <p className="text-xs text-smoke mt-2">ID: {booking.id}</p>

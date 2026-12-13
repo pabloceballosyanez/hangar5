@@ -1698,7 +1698,7 @@ export default function DashboardReportesClient({
                     <IconoBrujula className="w-5 h-5 text-[var(--color-adp-pino)] shrink-0 mt-0.5" />
                     <div>
                       <h2 className="op-lead text-[var(--color-adp-tinta)]">
-                        Actividades (parapente, ala delta, moto, bici, hike)
+                        Actividades (parapente, ala delta, moto, bici, hike, fogata)
                       </h2>
                       <p className="op-small text-[var(--color-adp-tinta-2)] mt-0.5">
                         {datos.actividades.totalActivasEnCatalogo} actividades configuradas en{" "}

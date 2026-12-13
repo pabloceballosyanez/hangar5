@@ -66,7 +66,7 @@ const pesos = (centavos: number) =>
   `$${(centavos / 100).toLocaleString("es-MX", { minimumFractionDigits: 2 })}`;
 
 const fecha = (iso: string) =>
-  new Date(iso).toLocaleDateString("es-MX", { day: "numeric", month: "short" });
+  new Date(iso).toLocaleDateString("es-MX", { day: "numeric", month: "short", timeZone: "America/Mexico_City" });
 
 export default function PanelAlojamiento({
   sessionId,

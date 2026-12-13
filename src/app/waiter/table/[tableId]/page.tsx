@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { comprobarSesion } from '@/lib/comprobar-sesion';
 import { useRouter, useParams } from 'next/navigation';
+import { horaMx } from '@/lib/fechas-mx';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -62,7 +63,7 @@ function fmt(pesos: number) {
 }
 
 function fmtTime(iso: string) {
-  return new Date(iso).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+  return horaMx(iso);
 }
 
 // ── Order card ────────────────────────────────────────────────────────────────

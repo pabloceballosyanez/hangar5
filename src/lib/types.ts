@@ -1,4 +1,4 @@
-export type ItemType = "cabana" | "glamping" | "moto" | "bici" | "parapente" | "aladelta" | "hike";
+export type ItemType = "cabana" | "glamping" | "moto" | "bici" | "parapente" | "aladelta" | "hike" | "fogata";
 export type BookingStatus = "pending" | "paid" | "confirmed" | "cancelled" | "maintenance";
 
 export interface BookingFormData {
@@ -16,7 +16,7 @@ export function isRental(type: string): boolean {
 }
 
 export function isActivity(type: string): boolean {
-  return type === "parapente" || type === "aladelta" || type === "hike";
+  return type === "parapente" || type === "aladelta" || type === "hike" || type === "fogata";
 }
 
 export function getTypeLabel(type: string): string {
@@ -28,6 +28,7 @@ export function getTypeLabel(type: string): string {
     parapente: "Parapente",
     aladelta: "Ala Delta",
     hike: "Hike",
+    fogata: "Fogata",
   };
   return labels[type] || type;
 }

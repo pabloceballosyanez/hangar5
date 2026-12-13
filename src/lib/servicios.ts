@@ -148,7 +148,7 @@ export async function catalogoServicios() {
   const items = await prisma.item.findMany({
     where: {
       active: true,
-      type: { in: ["moto", "bici", "parapente", "aladelta", "hike"] },
+      type: { in: ["moto", "bici", "parapente", "aladelta", "hike", "fogata"] },
     },
     select: { id: true, name: true, price: true, type: true, capacity: true },
     orderBy: [{ type: "asc" }, { price: "asc" }],
@@ -160,6 +160,7 @@ export async function catalogoServicios() {
     parapente: "Parapente",
     aladelta: "Ala delta",
     hike: "Caminatas",
+    fogata: "Fogata",
   };
 
   const grupos = new Map<string, { tipo: string; etiqueta: string; items: typeof items }>();

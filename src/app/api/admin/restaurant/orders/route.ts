@@ -214,10 +214,9 @@ export async function GET(req: NextRequest) {
     if (source && (ORDER_SOURCES as readonly string[]).includes(source)) where.source = source;
     if (serviceSessionId) where.serviceSessionId = serviceSessionId;
     if (date) {
-      const start = new Date(date);
-      const end = new Date(date);
-      end.setDate(end.getDate() + 1);
-      where.createdAt = { gte: start, lt: end };
+      const start = new Date(`${date}T00:00:00.000-06:00`);
+      const end = new Date(`${date}T23:59:59.999-06:00`);
+      where.createdAt = { gte: start, lte: end };
     }
 
     const orders = await prisma.order.findMany({

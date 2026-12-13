@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { comprobarSesion } from '@/lib/comprobar-sesion';
 import { useRouter, useParams } from 'next/navigation';
+import { horaMx } from '@/lib/fechas-mx';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -45,7 +46,7 @@ const ITEM_STATUS_LABELS: Record<string, { label: string; color: string; icon: s
   CANCELLED:{ label: 'Cancelado',  color: 'text-red-500',    icon: '❌' },
 };
 function fmt(p: number) { return `$${p.toFixed(2)}`; }
-function fmtTime(iso: string) { return new Date(iso).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' }); }
+function fmtTime(iso: string) { return horaMx(iso); }
 
 const typeLabel: Record<string, string> = { TABLE: 'Mesa', TAB: 'Cliente', WALKIN: 'Walk-in' };
 

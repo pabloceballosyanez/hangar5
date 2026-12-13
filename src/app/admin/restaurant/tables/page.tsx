@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import Link from "next/link";
+import { horaMx } from "@/lib/fechas-mx";
 
 export const dynamic = "force-dynamic";
 
@@ -101,10 +102,7 @@ export default async function TablesPage() {
                       <div className="flex justify-between text-[var(--color-adp-atencion)]">
                         <span>Abierta:</span>
                         <span className="font-medium">
-                          {new Date(activeSession.openedAt).toLocaleTimeString("es-MX", {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
+                          {horaMx(activeSession.openedAt)}
                         </span>
                       </div>
                       {sessionMinutes !== null && (

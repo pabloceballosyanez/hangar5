@@ -26,6 +26,7 @@ function fmtDate(d: Date) {
     day: "numeric",
     month: "long",
     year: "numeric",
+    timeZone: "America/Mexico_City",
   });
 }
 
@@ -38,6 +39,7 @@ function getTypeLabel(type: string): string {
     parapente: "Parapente",
     aladelta: "Ala Delta",
     hike: "Hike",
+    fogata: "Fogata",
   };
   return labels[type] || type;
 }
@@ -51,7 +53,7 @@ const paymentLabels: Record<string, string> = {
 function buildEmailHtml(booking: EmailBooking): string {
   const typeLabel = getTypeLabel(booking.itemType);
   const isRent = booking.itemType === "moto" || booking.itemType === "bici";
-  const isAct = ["parapente", "aladelta", "hike"].includes(booking.itemType);
+  const isAct = ["parapente", "aladelta", "hike", "fogata"].includes(booking.itemType);
   const unit = isAct ? "persona" : isRent ? "día(s)" : "noche(s)";
   const days = isAct
     ? 1

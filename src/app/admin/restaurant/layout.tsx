@@ -60,6 +60,7 @@ const sidebarGroups = [
     titulo: 'Análisis',
     links: [
       { href: '/admin/reportes/dashboard', label: 'Dashboard' },
+      { href: '/admin/restaurant/reports/cocina', label: 'Cocina del día' },
       { href: '/admin/restaurant/reports', label: 'Reportes', icon: '📊' },
       { href: '/admin/restaurant/fixed-expenses', label: 'Gastos Fijos', icon: '💰' },
       { href: '/admin/restaurant/audit', label: 'Auditoría', icon: '🔍' },
@@ -86,7 +87,10 @@ function MenuAgrupado({
           </p>
           <div className="space-y-0.5">
             {grupo.links.map((link) => {
-              const isActive = pathname.startsWith(link.href);
+              const isActive =
+                link.href === '/admin/restaurant/reports'
+                  ? pathname === '/admin/restaurant/reports' || pathname.startsWith('/admin/restaurant/reports/pl')
+                  : pathname.startsWith(link.href);
               return (
                 <Link
                   key={link.href}

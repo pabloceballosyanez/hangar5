@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { fechaMx } from '@/lib/fechas-mx';
 
 /**
  * Compras — lo que se compró, a quién y cuándo.
@@ -685,7 +686,7 @@ export default function ComprasPage() {
                     </span>
                   </div>
                   <p className="text-xs text-[var(--color-adp-tinta-2)] mt-0.5">
-                    {new Date(c.fecha).toLocaleDateString('es-MX', { day: '2-digit', month: 'short', year: 'numeric' })}
+                    {fechaMx(c.fecha, { corto: true })}
                     {' · '}{c.renglones.length} insumos
                   </p>
                 </div>

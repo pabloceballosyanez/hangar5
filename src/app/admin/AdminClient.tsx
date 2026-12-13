@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { isActivity, getTypeLabel } from "@/lib/types";
+import { fechaMx } from "@/lib/fechas-mx";
 
 type Item = { id: string; name: string; slug: string; type: string; description: string | null; price: number; capacity: string | null; image: string | null; featured: boolean; active: boolean };
 type Booking = { id: string; itemId: string; customerName: string; customerEmail: string; customerPhone: string | null; startDate: string; endDate: string; guests: number; totalPrice: number; status: string; paymentMethod: string | null; notes: string | null; item: { name: string; type: string } };
@@ -289,7 +290,7 @@ export default function AdminClient({ bookings, items, cabanas, activities, rent
                           <span className="font-medium text-[var(--color-adp-pino)]">{b.item.name}</span>
                           <span className="text-[var(--color-adp-tinta-2)] ml-2">{b.customerName}</span>
                         </div>
-                        <span className="text-[var(--color-adp-pino)]">{new Date(b.startDate).toLocaleDateString("es-MX")}</span>
+                        <span className="text-[var(--color-adp-pino)]">{fechaMx(b.startDate)}</span>
                       </div>
                     ))}
                   </div>
@@ -477,8 +478,8 @@ export default function AdminClient({ bookings, items, cabanas, activities, rent
                         <td className="py-3 pr-4 text-xs">{maint ? "Manto" : isAct ? "Actividad" : "Reserva"}</td>
                         <td className="py-3 pr-4 text-xs">
                           {maint || isAct
-                            ? new Date(b.startDate).toLocaleDateString("es-MX")
-                            : `${new Date(b.startDate).toLocaleDateString("es-MX")} → ${new Date(b.endDate).toLocaleDateString("es-MX")}`
+                            ? fechaMx(b.startDate)
+                            : `${fechaMx(b.startDate)} → ${fechaMx(b.endDate)}`
                           }
                         </td>
                         <td className="py-3 pr-4">{b.guests}</td>
@@ -583,6 +584,7 @@ export default function AdminClient({ bookings, items, cabanas, activities, rent
                           <option value="parapente">Parapente</option>
                           <option value="aladelta">Ala Delta</option>
                           <option value="hike">Hike</option>
+                          <option value="fogata">Fogata</option>
                         </select>
                       </div>
                     </div>
@@ -723,7 +725,7 @@ export default function AdminClient({ bookings, items, cabanas, activities, rent
               <div>
                 <h3 className="text-sm tracking-[0.2em] uppercase text-[var(--color-adp-pino)] mb-4 border-b pb-2">🪂 Actividades</h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-                  {data.items.filter(i => i.type === "parapente" || i.type === "aladelta" || i.type === "hike").map((item) => (
+                  {data.items.filter(i => i.type === "parapente" || i.type === "aladelta" || i.type === "hike" || i.type === "fogata").map((item) => (
                     <ItemCard key={item.id} item={item} onEdit={openEdit} formatPrice={formatPrice} />
                   ))}
                 </div>

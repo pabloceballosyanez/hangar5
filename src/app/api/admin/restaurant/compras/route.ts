@@ -206,8 +206,12 @@ export async function GET(req: NextRequest) {
       ...(desde || hasta
         ? {
             fecha: {
-              ...(desde ? { gte: new Date(desde) } : {}),
-              ...(hasta ? { lte: new Date(hasta) } : {}),
+              ...(desde
+                ? { gte: /^\d{4}-\d{2}-\d{2}$/.test(desde) ? new Date(`${desde}T00:00:00.000-06:00`) : new Date(desde) }
+                : {}),
+              ...(hasta
+                ? { lte: /^\d{4}-\d{2}-\d{2}$/.test(hasta) ? new Date(`${hasta}T23:59:59.999-06:00`) : new Date(hasta) }
+                : {}),
             },
           }
         : {}),

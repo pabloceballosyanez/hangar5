@@ -5,6 +5,7 @@ import { useRouter, useParams } from 'next/navigation';
 import Link from 'next/link';
 import PanelAlojamiento from '@/components/PanelAlojamiento';
 import PanelServicios from '@/components/PanelServicios';
+import { fechaMx } from '@/lib/fechas-mx';
 
 interface CuentaUnificada {
   sessionId: string;
@@ -200,7 +201,7 @@ export default function CloseSessionPage() {
       <div className="max-w-lg mx-auto text-center py-12">
         <div className="text-4xl mb-4">✅</div>
         <p className="text-xl font-semibold text-[var(--color-adp-tinta)] mb-2">Sesión cerrada</p>
-        <p className="text-[var(--color-adp-tinta-2)] mb-6">{session.label} — {new Date(session.openedAt).toLocaleDateString('es-MX')}</p>
+        <p className="text-[var(--color-adp-tinta-2)] mb-6">{session.label} — {fechaMx(session.openedAt)}</p>
         <Link href="/admin/restaurant/sessions" className="text-[var(--color-adp-pino)] hover:text-[var(--color-adp-info)] text-sm font-medium">← Volver a tabs</Link>
       </div>
     );

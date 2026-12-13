@@ -36,17 +36,36 @@ export async function GET(req: NextRequest) {
 
   const { inicio, fin, ymd } = rangoDelDia(fecha);
 
-  // Excluir PENDING_PAYMENT para no contar pagos abandonados en MercadoPago como ventas
+  // Excluir PENDING_PAYMENT para no contar pagos abandonados en MercadoPago como ventas.
+  // Las órdenes del restaurante (mesero, QR, admin) históricamente tienen ubicacionId = NULL
+  // o apuntando a la ubicación "restaurante". Para "restaurante" incluimos ambos; para
+  // otras ubicaciones ("cafe", etc.) filtramos estricto por ubicacionId.
+  const filtroUbicacion =
+    clave === "restaurante"
+      ? { OR: [{ ubicacionId: ubicacion.id }, { ubicacionId: null }] }
+      : { ubicacionId: ubicacion.id };
+
   const pedidos = await prisma.order.findMany({
     where: {
-      ubicacionId: ubicacion.id,
+      ...filtroUbicacion,
       createdAt: { gte: inicio, lt: fin },
       status: { notIn: ["CANCELLED", "DRAFT", "PENDING_PAYMENT"] },
     },
     orderBy: { createdAt: "desc" },
     include: {
+      table: { select: { number: true, name: true } },
+      serviceSession: {
+        select: {
+          label: true,
+          table: { select: { number: true, name: true } },
+          customer: { select: { name: true } },
+        },
+      },
       orderItems: {
-        include: { menuItem: { select: { name: true } } },
+        include: {
+          menuItem: { select: { name: true } },
+          modifiers: { select: { priceDelta: true } },
+        },
       },
       payments: { select: { method: true, status: true } },
     },
@@ -54,6 +73,7 @@ export async function GET(req: NextRequest) {
 
   let total = 0;
   const porProducto = new Map<string, { unidades: number; importe: number }>();
+  const porOrigen = new Map<string, { total: number; pedidos: number }>();
 
   const porMetodo = {
     CASH: { total: 0, pedidos: 0 },
@@ -67,14 +87,37 @@ export async function GET(req: NextRequest) {
   const lista = pedidos.map((o) => {
     total += o.total;
 
-    for (const it of o.orderItems) {
-      if (it.status === "CANCELLED") continue;
+    const accOrigen = porOrigen.get(o.source) ?? { total: 0, pedidos: 0 };
+    accOrigen.total += o.total;
+    accOrigen.pedidos += 1;
+    porOrigen.set(o.source, accOrigen);
+
+    // En órdenes WAITER unitPrice es base y los extras están en modifiers.priceDelta.
+    // En MOSTRADOR/ONLINE unitPrice ya incluye los extras; validamos contra o.total para no duplicar.
+    const itemsActivos = o.orderItems.filter((it) => it.status !== "CANCELLED");
+    const sumaSinMods = itemsActivos.reduce((s, it) => s + it.unitPrice * it.quantity, 0);
+    const sumaConMods = itemsActivos.reduce((s, it) => {
+      const mods = it.modifiers.reduce((m, x) => m + (x.priceDelta || 0), 0);
+      return s + (it.unitPrice + mods) * it.quantity;
+    }, 0);
+    const usarMods =
+      sumaConMods !== sumaSinMods &&
+      Math.abs(sumaConMods - o.total) < Math.abs(sumaSinMods - o.total);
+
+    const itemsDetalle = itemsActivos.map((it) => {
+      const mods = usarMods ? it.modifiers.reduce((m, x) => m + (x.priceDelta || 0), 0) : 0;
+      const importe = (it.unitPrice + mods) * it.quantity;
       const nombre = it.menuItem?.name ?? "—";
       const acc = porProducto.get(nombre) ?? { unidades: 0, importe: 0 };
       acc.unidades += it.quantity;
-      acc.importe += it.unitPrice * it.quantity;
+      acc.importe += importe;
       porProducto.set(nombre, acc);
-    }
+      return {
+        nombre,
+        cantidad: it.quantity,
+        importe,
+      };
+    });
 
     const pago = o.payments?.find((p) => p.status === "COMPLETED");
 
@@ -93,23 +136,25 @@ export async function GET(req: NextRequest) {
     porMetodo[claveMetodo].total += o.total;
     porMetodo[claveMetodo].pedidos += 1;
 
+    const mesa = o.table ?? o.serviceSession?.table ?? null;
+    const etiquetaCliente =
+      o.customerName ||
+      o.serviceSession?.customer?.name ||
+      o.serviceSession?.label ||
+      (mesa ? mesa.name || `Mesa ${mesa.number}` : "—");
+
     return {
       id: o.id,
       hora: o.createdAt.toISOString(),
       codigo: o.codigoRecogida,
-      cliente: o.customerName ?? "—",
+      cliente: etiquetaCliente,
+      mesa: mesa ? mesa.name || `Mesa ${mesa.number}` : null,
       source: o.source,
       estado: o.status,
       total: o.total,
       metodo: pago?.method ?? null,
-      entregado: o.entregadoAt !== null,
-      items: o.orderItems
-        .filter((it) => it.status !== "CANCELLED")
-        .map((it) => ({
-          nombre: it.menuItem?.name ?? "—",
-          cantidad: it.quantity,
-          importe: it.unitPrice * it.quantity,
-        })),
+      entregado: o.entregadoAt !== null || o.status === "SERVED" || o.status === "PAID",
+      items: itemsDetalle,
     };
   });
 
@@ -117,8 +162,13 @@ export async function GET(req: NextRequest) {
     .map(([nombre, v]) => ({ nombre, ...v }))
     .sort((a, b) => b.importe - a.importe);
 
+  const origenes = [...porOrigen.entries()]
+    .map(([source, v]) => ({ source, ...v }))
+    .sort((a, b) => b.total - a.total);
+
   return NextResponse.json({
     ubicacion: ubicacion.nombre,
+    claveUbicacion: clave,
     fecha: ymd,
     resumen: {
       total,
@@ -126,6 +176,7 @@ export async function GET(req: NextRequest) {
       ticketPromedio: lista.length ? Math.round(total / lista.length) : 0,
       unidades: ranking.reduce((s, r) => s + r.unidades, 0),
       porMetodo,
+      porOrigen: origenes,
     },
     ranking,
     pedidos: lista,

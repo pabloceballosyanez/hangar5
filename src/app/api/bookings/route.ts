@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { isActivity } from "@/lib/types";
+import { fechaMx } from "@/lib/fechas-mx";
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -111,7 +112,7 @@ export async function POST(req: NextRequest) {
         customerId: customer!.id,
         amount: totalPrice,
         type: "CHARGE",
-        note: `Reserva: ${item.name} (${start.toLocaleDateString("es-MX")} → ${end.toLocaleDateString("es-MX")})`,
+        note: `Reserva: ${item.name} (${fechaMx(start)} → ${fechaMx(end)})`,
       },
     });
 

@@ -11,9 +11,13 @@ function centsDisplay(cents: number): number {
 
 function monthRange(monthParam: string): { start: Date; end: Date } {
   const [y, m] = monthParam.split("-").map(Number);
-  // Use local date constructor: month is 0-indexed
-  const start = new Date(y, m - 1, 1);
-  const end = new Date(y, m, 1); // first of next month → exclusive upper bound
+  const nextY = m === 12 ? y + 1 : y;
+  const nextM = m === 12 ? 1 : m + 1;
+  const mm = String(m).padStart(2, "0");
+  const nextMm = String(nextM).padStart(2, "0");
+  // Rango exacto en America/Mexico_City (UTC-6 fijo)
+  const start = new Date(`${y}-${mm}-01T00:00:00.000-06:00`);
+  const end = new Date(`${nextY}-${nextMm}-01T00:00:00.000-06:00`);
   return { start, end };
 }
 

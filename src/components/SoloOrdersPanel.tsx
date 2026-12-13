@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
+import { horaMx } from '@/lib/fechas-mx';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -96,7 +97,7 @@ function fmt(p: number) {
 }
 
 function fmtTime(iso: string) {
-  return new Date(iso).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+  return horaMx(iso);
 }
 
 function elapsedMinutes(iso: string): number {

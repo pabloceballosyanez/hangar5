@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
+import { horaMx } from '@/lib/fechas-mx';
 
 function formatPrice(pesos: number): string {
   return pesos.toLocaleString("es-MX", {
@@ -469,10 +470,7 @@ export default function OrdersPage() {
                       )}
                     </td>
                     <td className="py-3 px-4 text-right text-xs text-[var(--color-adp-tinta-2)] whitespace-nowrap">
-                      {new Date(order.createdAt).toLocaleTimeString("es-MX", {
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
+                      {horaMx(order.createdAt)}
                     </td>
                   </tr>
                 ))}

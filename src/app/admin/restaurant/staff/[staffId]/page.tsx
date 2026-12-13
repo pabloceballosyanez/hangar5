@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import Link from 'next/link';
+import { horaMx } from '@/lib/fechas-mx';
 
 const ROLES = [
   { value: 'SUPER_ADMIN', label: '👑 Super Admin' },
@@ -60,11 +61,15 @@ function fmtTime(iso: string) {
   return new Date(iso).toLocaleString('es-MX', {
     hour: '2-digit', minute: '2-digit',
     day: 'numeric', month: 'short',
+    timeZone: 'America/Mexico_City',
   });
 }
 
 function fmtDate(iso: string) {
-  return new Date(iso).toLocaleDateString('es-MX', { weekday: 'short', day: 'numeric', month: 'short' });
+  return new Date(iso).toLocaleDateString('es-MX', {
+    weekday: 'short', day: 'numeric', month: 'short',
+    timeZone: 'America/Mexico_City',
+  });
 }
 
 function formatMXN(n: number) { return `$${n.toFixed(2)}`; }
@@ -456,8 +461,8 @@ export default function StaffDetailPage() {
                     return (
                       <tr key={s.id}>
                         <td className="py-2 px-4 font-medium text-[var(--color-adp-tinta)]">{fmtDate(s.date)}</td>
-                        <td className="py-2 px-4 text-[var(--color-adp-tinta-2)]">{start.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })}</td>
-                        <td className="py-2 px-4 text-[var(--color-adp-tinta-2)]">{end.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })}</td>
+                        <td className="py-2 px-4 text-[var(--color-adp-tinta-2)]">{horaMx(start)}</td>
+                        <td className="py-2 px-4 text-[var(--color-adp-tinta-2)]">{horaMx(end)}</td>
                         <td className="py-2 px-4 text-right font-medium text-[var(--color-adp-tinta)]">{hours}h</td>
                       </tr>
                     );

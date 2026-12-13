@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import Link from 'next/link';
+import { horaMx } from '@/lib/fechas-mx';
 
 const LOCATIONS = ['Interior', 'Terraza', 'Barra', 'Exterior'] as const;
 
@@ -256,7 +257,7 @@ export default function EditTablePage() {
               <div className="bg-[var(--color-adp-atencion)] border border-[var(--color-adp-atencion)] rounded-xl p-4 text-white">
                 <p className="text-sm font-semibold text-[var(--color-adp-atencion)] mb-2">🔴 Sesión activa</p>
                 <p className="text-xs text-[var(--color-adp-atencion)]">
-                  Abierta: {new Date(openSession.openedAt).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })}
+                  Abierta: {horaMx(openSession.openedAt)}
                 </p>
                 <p className="text-xs text-[var(--color-adp-atencion)]">
                   Órdenes: {openSession.orders.length}
@@ -278,7 +279,7 @@ export default function EditTablePage() {
                           {s.status === 'OPEN' ? 'Abierta' : 'Cerrada'}
                         </span>
                         <span className="text-[var(--color-adp-tinta-2)]">
-                          {new Date(s.openedAt).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' })}
+                          {new Date(s.openedAt).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', timeZone: 'America/Mexico_City' })}
                         </span>
                       </div>
                       <p className="text-[var(--color-adp-tinta-2)]">{s.orders.length} órdenes</p>

@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
+import { horaMx } from '@/lib/fechas-mx';
 
 interface Session {
   id: string;
@@ -141,7 +142,7 @@ export default function SessionsPage() {
                         </span>
                       </td>
                       <td className="py-3 px-4 text-right text-xs text-[var(--color-adp-tinta-2)]">
-                        {new Date(s.openedAt).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })}
+                        {horaMx(s.openedAt)}
                       </td>
                       <td className="py-3 px-4 text-right">
                         {isOpen ? (

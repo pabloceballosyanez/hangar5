@@ -5,6 +5,7 @@ import { comprobarSesion } from '@/lib/comprobar-sesion';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { SalirOPanel } from '@/components/SalirOPanel';
+import { horaMx } from '@/lib/fechas-mx';
 
 interface SessionOrderItem { id: string; status: string; }
 interface SessionOrder {
@@ -67,7 +68,7 @@ const URGENCY_CONFIG: Record<string, { bg: string; border: string; badge: string
 };
 
 function fmtTime(iso: string) {
-  return new Date(iso).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+  return horaMx(iso);
 }
 
 export default function WaiterHomePage() {

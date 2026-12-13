@@ -55,7 +55,7 @@ export default function CalendarsClient({ items, calendars: initialCalendars }: 
   };
 
   const typeLabels: Record<string, string> = {
-    parapente: '🪂 Parapente', aladelta: '🪽 Aladelta', hike: '🥾 Hike',
+    parapente: '🪂 Parapente', aladelta: '🪽 Aladelta', hike: '🥾 Hike', fogata: '🔥 Fogata',
     moto: '🏍️ Moto', bici: '🚲 Bici', cabana: '🏠 Cabaña', glamping: '⛺ Glamping',
   };
 
@@ -164,7 +164,7 @@ export default function CalendarsClient({ items, calendars: initialCalendars }: 
                 </div>
                 <div style={{ fontSize: '0.75rem', color: '#9ca3af', marginTop: '0.25rem' }}>
                   {cal._count?.blocks ?? 0} bloques sincronizados
-                  {cal.lastSync ? ` · Último sync: ${new Date(cal.lastSync).toLocaleString('es-MX')}` : ' · Sin sincronizar'}
+                  {cal.lastSync ? ` · Último sync: ${new Date(cal.lastSync).toLocaleString('es-MX', { timeZone: 'America/Mexico_City' })}` : ' · Sin sincronizar'}
                 </div>
                 <div style={{ fontSize: '0.75rem', color: '#9ca3af', marginTop: '0.25rem' }}>
                   📤 Export iCal:{' '}

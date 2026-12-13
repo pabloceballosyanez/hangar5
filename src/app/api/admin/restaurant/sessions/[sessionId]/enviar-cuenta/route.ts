@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { enviarCuentaPorCorreo, type RenglonCuenta } from "@/lib/cuenta-email";
+import { fechaLargaMx } from "@/lib/fechas-mx";
 
 export const dynamic = "force-dynamic";
 
@@ -77,8 +78,7 @@ export async function POST(
     const total = renglones.reduce((s, r) => s + r.total, 0);
     const pagado = sesion.payments.reduce((s, p) => s + p.amount, 0) / 100;
 
-    const fecha = (d: Date | null) =>
-      d ? new Date(d).toLocaleDateString("es-MX", { day: "2-digit", month: "long", year: "numeric" }) : null;
+    const fecha = (d: Date | null) => (d ? fechaLargaMx(d) : null);
 
     const resultado = await enviarCuentaPorCorreo({
       clienteNombre: sesion.customer?.name ?? sesion.label ?? "Cliente",

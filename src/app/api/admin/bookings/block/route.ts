@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { isActivity } from "@/lib/types";
 import { sendConfirmationEmail } from "@/lib/email";
+import { fechaMx } from "@/lib/fechas-mx";
 
 export async function POST(req: NextRequest) {
   const body = await req.json();
@@ -93,7 +94,7 @@ export async function POST(req: NextRequest) {
           customerId,
           amount: totalPrice,
           type: "CHARGE",
-          note: `Reserva: ${item.name} (${start.toLocaleDateString("es-MX")} → ${effectiveEnd.toLocaleDateString("es-MX")})`,
+          note: `Reserva: ${item.name} (${fechaMx(start)} → ${fechaMx(effectiveEnd)})`,
         },
       });
     }

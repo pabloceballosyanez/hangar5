@@ -24,31 +24,40 @@ export async function GET(req: NextRequest) {
     const date = dateParam || today;
     const { start, end } = toDateRange(date);
 
-    // 1. Total orders created today
+    // 1. Total orders created today (excluyendo CANCELLED, DRAFT y PENDING_PAYMENT)
     const totalOrders = await prisma.order.count({
-      where: { createdAt: { gte: start, lte: end } },
+      where: {
+        createdAt: { gte: start, lte: end },
+        status: { notIn: ["CANCELLED", "DRAFT", "PENDING_PAYMENT"] },
+      },
     });
 
     // 2. Orders by source
     const ordersRaw = await prisma.order.findMany({
-      where: { createdAt: { gte: start, lte: end } },
-      select: { source: true },
+      where: {
+        createdAt: { gte: start, lte: end },
+        status: { notIn: ["CANCELLED", "DRAFT", "PENDING_PAYMENT"] },
+      },
+      select: { source: true, total: true },
     });
     const ordersBySource: Record<string, number> = {};
     for (const o of ordersRaw) {
       ordersBySource[o.source] = (ordersBySource[o.source] || 0) + 1;
     }
 
-    // 3. Completed payments today
+    // 3. Completed payments today (paidAt o fallback createdAt en horario de México)
     const payments = await prisma.payment.findMany({
       where: {
         status: "COMPLETED",
-        paidAt: { gte: start, lte: end },
+        OR: [
+          { paidAt: { gte: start, lte: end } },
+          { paidAt: null, createdAt: { gte: start, lte: end } },
+        ],
       },
       select: { amount: true, method: true },
     });
 
-    const totalRevenue = payments.reduce((sum, p) => sum + p.amount, 0);
+    const totalRevenue = ordersRaw.reduce((sum, o) => sum + o.total, 0);
     const revenueByMethod: Record<string, number> = {};
     for (const p of payments) {
       revenueByMethod[p.method] = (revenueByMethod[p.method] || 0) + p.amount;
@@ -56,16 +65,20 @@ export async function GET(req: NextRequest) {
 
     // 4. Average ticket
     const avgTicket =
-      payments.length > 0 ? Math.round(totalRevenue / payments.length) : 0;
+      ordersRaw.length > 0 ? Math.round(totalRevenue / ordersRaw.length) : 0;
 
-    // 5. Top 10 items (sum up OrderItems created today by quantity × unitPrice)
+    // 5. Top 10 items (sum up OrderItems created today by quantity × (unitPrice + modifiers))
     const orderItemsToday = await prisma.orderItem.findMany({
       where: {
-        order: { createdAt: { gte: start, lte: end } },
+        order: {
+          createdAt: { gte: start, lte: end },
+          status: { notIn: ["CANCELLED", "DRAFT", "PENDING_PAYMENT"] },
+        },
         status: { not: "CANCELLED" },
       },
       include: {
         menuItem: { select: { id: true, name: true } },
+        modifiers: { select: { priceDelta: true } },
       },
     });
 
@@ -74,7 +87,8 @@ export async function GET(req: NextRequest) {
     for (const oi of orderItemsToday) {
       const key = oi.menuItemId;
       const existing = itemMap.get(key);
-      const lineRevenue = oi.quantity * oi.unitPrice;
+      const modsDelta = oi.modifiers.reduce((s, m) => s + (m.priceDelta || 0), 0);
+      const lineRevenue = oi.quantity * (oi.unitPrice + modsDelta);
       if (existing) {
         existing.quantity += oi.quantity;
         existing.revenue += lineRevenue;

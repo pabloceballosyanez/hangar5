@@ -324,7 +324,7 @@ export default function SoloKDSPanel({ refreshSignal, onMutate }: SoloKDSPanelPr
             Cocina
           </h1>
           <span className="text-[10px] text-ash">
-            {lastRefresh.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })}
+            {lastRefresh.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Mexico_City' })}
           </span>
         </div>
         {/* Empty */}
@@ -354,7 +354,7 @@ export default function SoloKDSPanel({ refreshSignal, onMutate }: SoloKDSPanelPr
           </span>
         </div>
         <span className="text-[10px] text-ash">
-          {lastRefresh.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+          {lastRefresh.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'America/Mexico_City' })}
         </span>
       </div>
 

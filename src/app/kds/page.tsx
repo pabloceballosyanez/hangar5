@@ -202,6 +202,7 @@ export default function KDSPage() {
               hour: '2-digit',
               minute: '2-digit',
               second: '2-digit',
+              timeZone: 'America/Mexico_City',
             })}
           </span>
           <button onClick={fetchOrders} className="op-btn op-btn-ghost op-btn-sm">

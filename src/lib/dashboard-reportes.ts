@@ -1045,7 +1045,7 @@ async function consultarResumenDeudoresHasta(
 
 // ─── Clasificación de servicios (Alojamiento vs Actividades) ────────────────
 
-const TIPOS_ITEM_ACTIVIDADES = ["parapente", "aladelta", "moto", "bici", "hike"] as const;
+const TIPOS_ITEM_ACTIVIDADES = ["parapente", "aladelta", "moto", "bici", "hike", "fogata"] as const;
 const SET_TIPOS_ACTIVIDADES = new Set<string>(TIPOS_ITEM_ACTIVIDADES);
 
 const ETIQUETA_TIPO_ALOJAMIENTO: Record<ClaveTipoAlojamiento, string> = {
@@ -1060,6 +1060,7 @@ const ETIQUETA_TIPO_ACTIVIDAD: Record<string, string> = {
   moto: "Motos enduro",
   bici: "Bicicletas MTB",
   hike: "Hike guiado",
+  fogata: "Fogata",
 };
 
 function clasificarTipoAlojamiento(item: {

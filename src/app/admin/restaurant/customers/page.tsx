@@ -190,7 +190,7 @@ export default function CustomersPage() {
               </Link>
 
               {/* Saldo */}
-              <div className="text-right shrink-0 w-24">
+              <div className="text-right shrink-0 w-28">
                 <p className={`text-sm font-bold ${c.balance > 0 ? 'text-[var(--color-adp-urgente)]' : c.balance < 0 ? 'text-[var(--color-adp-pino)]' : 'text-[var(--color-adp-tinta-2)]'}`}>
                   {/* OJO: el API ya entrega el balance en PESOS (divide
                       entre 100 al serializar). No dividir otra vez. */}
@@ -200,6 +200,9 @@ export default function CustomersPage() {
                       ? `+$${Math.abs(c.balance).toFixed(2)}`
                       : '$0'}
                 </p>
+                {c.balance < 0 && (
+                  <p className="text-[10px] text-[var(--color-adp-pino)]">Saldo a favor</p>
+                )}
                 {c.hasCredit && c.creditLimit != null && (
                   <p className="text-[10px] text-[var(--color-adp-pino)]">tope ${(c.creditLimit / 100).toFixed(0)}</p>
                 )}

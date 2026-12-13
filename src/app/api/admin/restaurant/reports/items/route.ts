@@ -26,10 +26,13 @@ export async function GET(req: NextRequest) {
     const from = new Date(fromParam + "T00:00:00.000-06:00");
     const to = new Date(toParam + "T23:59:59.999-06:00");
 
-    // Fetch all order items in the period, excluding cancelled
+    // Fetch all order items in the period, excluding cancelled/draft/pending_payment orders
     const items = await prisma.orderItem.findMany({
       where: {
-        order: { createdAt: { gte: from, lte: to } },
+        order: {
+          createdAt: { gte: from, lte: to },
+          status: { notIn: ["CANCELLED", "DRAFT", "PENDING_PAYMENT"] },
+        },
         status: { not: "CANCELLED" },
       },
       include: {
@@ -38,6 +41,7 @@ export async function GET(req: NextRequest) {
             category: { select: { name: true } },
           },
         },
+        modifiers: { select: { priceDelta: true } },
       },
     });
 
@@ -55,7 +59,8 @@ export async function GET(req: NextRequest) {
     for (const item of items) {
       const key = item.menuItemId;
       const existing = map.get(key);
-      const lineRev = item.quantity * item.unitPrice;
+      const modsDelta = item.modifiers.reduce((s, m) => s + (m.priceDelta || 0), 0);
+      const lineRev = item.quantity * (item.unitPrice + modsDelta);
       if (existing) {
         existing.quantitySold += item.quantity;
         existing.revenue += lineRev;

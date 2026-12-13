@@ -28,6 +28,7 @@ export async function POST(req: NextRequest) {
     { name: "Parapente — Exploración", slug: "parapente-exploracion", type: "parapente", description: "Vuelo en tándem extendido de aproximadamente 45 minutos sobre los paisajes del Peñón. Más altura, más distancia, más adrenalina. Incluye instructor certificado y equipo completo.", price: 350000, capacity: "45 min · 1 persona", image: "/img/items/parapente-exploracion/01.jpg", featured: true },
     { name: "Ala Delta", slug: "ala-delta", type: "aladelta", description: "Vuelo en tándem con instructor de aproximadamente 20 minutos de duración aterrizando en Hangar 5. Una perspectiva única del valle desde las alas.", price: 300000, capacity: "20 min · 1 persona", image: "/img/items/ala-delta/01.jpg", featured: true },
     { name: "Hike Guiado", slug: "hike-guiado", type: "hike", description: "Caminata guiada de aproximadamente una hora por los bosques aledaños al Peñón. Grupos de 1 a 4 personas como máximo. Conecta con la naturaleza a través de senderos espectaculares.", price: 50000, capacity: "~1 hora · grupos de 1-4 pers.", image: "/img/items/hike-guiado/01.jpg", featured: true },
+    { name: "Fogata", slug: "fogata", type: "fogata", description: "Servicio de fogata con leña preparada para huéspedes. Se cobra por unidad.", price: 25000, capacity: "1 unidad", image: "/img/items/fogata/01.jpg", featured: false },
   ];
 
   // Delete all current items

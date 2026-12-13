@@ -513,8 +513,7 @@ export default function CustomerDetailPage() {
       setPayError('Ingresa un monto válido');
       return;
     }
-    if (!customer || amount > customer.balance) {
-      setPayError(`El monto no puede exceder el saldo pendiente (${formatPrice(customer?.balance || 0)})`);
+    if (!customer) {
       return;
     }
     setPaying(true);
@@ -725,107 +724,145 @@ export default function CustomerDetailPage() {
         </div>
       </div>
 
-      {/* ─── Cobrar deuda (siempre que tenga saldo pendiente) ─── */}
-      {/* Deuda pendiente. Antes era una caja con fondo rojo y el texto
-            también en rojo: no se leía nada. Pablo: "el color rojo de
-            algunos recuadros sugiere problemas, no me gusta como se ve...
-            además no se ven los textos dentro de esos campos".
-
-            Ahora sigue la paleta de papel y pino: tarjeta clara con una
-            franja de atención a la izquierda. El rojo se queda solo en la
-            cifra, que es lo único que debe alarmar. */}
-      {customer.balance > 0 && (
-        <div className="bg-[var(--color-adp-papel-2)] rounded-xl border border-[var(--color-adp-borde)] border-l-4 border-l-[var(--color-adp-urgente)] p-5">
-          <div className="flex items-center justify-between flex-wrap gap-3">
-            <div>
-              <h2 className="text-lg font-semibold text-[var(--color-adp-tinta)]">Deuda pendiente</h2>
-              <p className="text-sm text-[var(--color-adp-tinta-2)] mt-0.5">
-                Este cliente debe{' '}
-                <span className="font-bold text-[var(--color-adp-urgente)]">
-                  {formatPrice(customer.balance)}
-                </span>
-              </p>
-            </div>
-            {!showPayForm ? (
-              <button
-                onClick={() => { setShowPayForm(true); setPayAmount(aPesos(customer.balance)); setPayError(null); }}
-                className="px-5 py-2.5 bg-[var(--color-adp-pino)] hover:bg-[var(--color-adp-pino-hondo)] active:scale-95 text-white text-sm font-bold rounded-lg transition-all shadow-sm"
-              >
-                Registrar pago
-              </button>
-            ) : (
-              <button
-                onClick={() => setShowPayForm(false)}
-                className="px-4 py-2 bg-[var(--color-adp-borde)] hover:bg-[var(--color-adp-borde)] text-[var(--color-adp-tinta)] text-sm font-medium rounded-lg transition-all"
-              >
-                Cancelar
-              </button>
-            )}
+      {/* ─── Cobrar / Registrar pago o saldo a favor ─── */}
+      {/* Tarjeta de estado de cuenta y registro de pagos. Permite cobrar
+          cualquier monto, incluso mayor al adeudo o con saldo en $0 / a favor:
+          el excedente queda registrado como saldo a favor (balance negativo). */}
+      <div
+        className={`bg-[var(--color-adp-papel-2)] rounded-xl border border-[var(--color-adp-borde)] border-l-4 p-5 ${
+          customer.balance > 0
+            ? 'border-l-[var(--color-adp-urgente)]'
+            : customer.balance < 0
+              ? 'border-l-[var(--color-adp-listo)]'
+              : 'border-l-[var(--color-adp-pino)]'
+        }`}
+      >
+        <div className="flex items-center justify-between flex-wrap gap-3">
+          <div>
+            <h2 className="text-lg font-semibold text-[var(--color-adp-tinta)]">
+              {customer.balance > 0
+                ? 'Deuda pendiente'
+                : customer.balance < 0
+                  ? 'Saldo a favor'
+                  : 'Cuenta al día'}
+            </h2>
+            <p className="text-sm text-[var(--color-adp-tinta-2)] mt-0.5">
+              {customer.balance > 0 ? (
+                <>
+                  Este cliente debe{' '}
+                  <span className="font-bold text-[var(--color-adp-urgente)]">
+                    {formatPrice(customer.balance)}
+                  </span>
+                </>
+              ) : customer.balance < 0 ? (
+                <>
+                  Saldo a favor{' '}
+                  <span className="font-bold text-[var(--color-adp-pino)]">
+                    {formatPrice(Math.abs(customer.balance))}
+                  </span>
+                </>
+              ) : (
+                <>Sin adeudo pendiente. Puedes registrar un anticipo o pago a favor.</>
+              )}
+            </p>
           </div>
+          {!showPayForm ? (
+            <button
+              onClick={() => {
+                setShowPayForm(true);
+                setPayAmount(customer.balance > 0 ? aPesos(customer.balance) : '');
+                setPayError(null);
+              }}
+              className="px-5 py-2.5 bg-[var(--color-adp-pino)] hover:bg-[var(--color-adp-pino-hondo)] active:scale-95 text-white text-sm font-bold rounded-lg transition-all shadow-sm"
+            >
+              Registrar pago
+            </button>
+          ) : (
+            <button
+              onClick={() => setShowPayForm(false)}
+              className="px-4 py-2 bg-[var(--color-adp-borde)] hover:bg-[var(--color-adp-borde)] text-[var(--color-adp-tinta)] text-sm font-medium rounded-lg transition-all"
+            >
+              Cancelar
+            </button>
+          )}
+        </div>
 
-          {/* Payment form */}
-          {showPayForm && (
-            <form onSubmit={handlePay} className="mt-4 bg-white rounded-lg border border-[var(--color-adp-urgente)] p-4 space-y-3">
-              {payError && <p className="text-sm text-white bg-[var(--color-adp-urgente)] p-3 rounded-lg">{payError}</p>}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs text-[var(--color-adp-tinta-2)] mb-1">Monto a cobrar</label>
-                  <div className="relative">
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-adp-tinta-2)] font-medium">$</span>
-                    <input
-                      type="number"
-                      value={payAmount}
-                      onChange={e => setPayAmount(e.target.value)}
-                      step="0.01"
-                      min="0.01"
-                      max={customer.balance}
-                      className="w-full pl-7 pr-3 py-2 border border-[var(--color-adp-borde-2)] rounded-lg text-sm focus:ring-2 focus:ring-red-500 outline-none"
-                      required
-                      autoFocus
-                    />
-                  </div>
+        {/* Payment form */}
+        {showPayForm && (
+          <form onSubmit={handlePay} className="mt-4 bg-white rounded-lg border border-[var(--color-adp-borde-2)] p-4 space-y-3">
+            {payError && <p className="text-sm text-white bg-[var(--color-adp-urgente)] p-3 rounded-lg">{payError}</p>}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs text-[var(--color-adp-tinta-2)] mb-1">Monto a cobrar / abonar</label>
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-adp-tinta-2)] font-medium">$</span>
+                  <input
+                    type="number"
+                    value={payAmount}
+                    onChange={e => setPayAmount(e.target.value)}
+                    step="0.01"
+                    min="0.01"
+                    className="w-full pl-7 pr-3 py-2 border border-[var(--color-adp-borde-2)] rounded-lg text-sm focus:ring-2 focus:ring-[var(--color-adp-pino)]/40 outline-none"
+                    required
+                    autoFocus
+                  />
+                </div>
+                {customer.balance > 0 && (
                   <button
                     type="button"
                     onClick={() => setPayAmount(aPesos(customer.balance))}
-                    className="text-xs text-[var(--color-adp-urgente)] hover:text-[var(--color-adp-urgente)] mt-1"
+                    className="text-xs text-[var(--color-adp-pino)] hover:underline mt-1"
                   >
-                    Cobrar total: {formatPrice(customer.balance)}
+                    Cobrar saldo exacto: {formatPrice(customer.balance)}
                   </button>
-                </div>
-                <div>
-                  <label className="block text-xs text-[var(--color-adp-tinta-2)] mb-1">Método de pago</label>
-                  <select
-                    value={payMethod}
-                    onChange={e => setPayMethod(e.target.value)}
-                    className="w-full px-3 py-2 border border-[var(--color-adp-borde-2)] rounded-lg text-sm focus:ring-2 focus:ring-red-500 outline-none"
-                  >
-                    {Object.entries(methodLabels).map(([k, v]) => (
-                      <option key={k} value={k}>{v}</option>
-                    ))}
-                  </select>
-                </div>
+                )}
+                {(() => {
+                  const montoNum = parseFloat(payAmount);
+                  if (!Number.isFinite(montoNum) || montoNum <= 0) return null;
+                  const nuevoBalance = customer.balance - montoNum;
+                  if (nuevoBalance < -0.005) {
+                    return (
+                      <p className="text-xs text-[var(--color-adp-pino)] mt-1">
+                        Quedará con Saldo a favor {formatPrice(Math.abs(nuevoBalance))}
+                      </p>
+                    );
+                  }
+                  return null;
+                })()}
               </div>
               <div>
-                <label className="block text-xs text-[var(--color-adp-tinta-2)] mb-1">Nota (opcional)</label>
-                <input
-                  type="text"
-                  value={payNote}
-                  onChange={e => setPayNote(e.target.value)}
-                  placeholder="Ej: Pago en efectivo mesa 5"
-                  className="w-full px-3 py-2 border border-[var(--color-adp-borde-2)] rounded-lg text-sm focus:ring-2 focus:ring-red-500 outline-none"
-                />
+                <label className="block text-xs text-[var(--color-adp-tinta-2)] mb-1">Método de pago</label>
+                <select
+                  value={payMethod}
+                  onChange={e => setPayMethod(e.target.value)}
+                  className="w-full px-3 py-2 border border-[var(--color-adp-borde-2)] rounded-lg text-sm focus:ring-2 focus:ring-[var(--color-adp-pino)]/40 outline-none"
+                >
+                  {Object.entries(methodLabels).map(([k, v]) => (
+                    <option key={k} value={k}>{v}</option>
+                  ))}
+                </select>
               </div>
-              <button
-                type="submit"
-                disabled={paying}
-                className="w-full py-2.5 bg-[var(--color-adp-pino)] hover:bg-[var(--color-adp-listo)]/85 active:scale-95 text-white text-sm font-bold rounded-lg transition-all disabled:opacity-50"
-              >
-                {paying ? 'Registrando...' : `✅ Confirmar pago de ${formatPrice(parseFloat(payAmount) || 0)}`}
-              </button>
-            </form>
-          )}
-        </div>
-      )}
+            </div>
+            <div>
+              <label className="block text-xs text-[var(--color-adp-tinta-2)] mb-1">Nota (opcional)</label>
+              <input
+                type="text"
+                value={payNote}
+                onChange={e => setPayNote(e.target.value)}
+                placeholder="Ej: Pago en efectivo mesa 5 o anticipo"
+                className="w-full px-3 py-2 border border-[var(--color-adp-borde-2)] rounded-lg text-sm focus:ring-2 focus:ring-[var(--color-adp-pino)]/40 outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={paying}
+              className="w-full py-2.5 bg-[var(--color-adp-pino)] hover:bg-[var(--color-adp-pino-hondo)] active:scale-95 text-white text-sm font-bold rounded-lg transition-all disabled:opacity-50"
+            >
+              {paying ? 'Registrando...' : `Confirmar pago de ${formatPrice(parseFloat(payAmount) || 0)}`}
+            </button>
+          </form>
+        )}
+      </div>
 
       {/* ─── Success toast ─── */}
       {paySuccess && (
@@ -997,12 +1034,12 @@ export default function CustomerDetailPage() {
                           className="sm:col-span-2 px-3 py-2 border border-[var(--color-adp-borde-2)] rounded-lg text-sm bg-white focus:ring-2 focus:ring-[var(--color-adp-pino)]/40 outline-none"
                         >
                           <option value="">Elige un servicio…</option>
-                          {['cabana', 'glamping', 'moto', 'bici', 'parapente', 'aladelta', 'hike'].map(tipo => {
+                          {['cabana', 'glamping', 'moto', 'bici', 'parapente', 'aladelta', 'hike', 'fogata'].map(tipo => {
                             const delTipo = itemsServicio.filter(i => i.type === tipo);
                             if (delTipo.length === 0) return null;
                             const etiqueta: Record<string, string> = {
                               cabana: 'Cabañas', glamping: 'Glampings', moto: 'Motos',
-                              bici: 'Bicis', parapente: 'Parapente', aladelta: 'Ala delta', hike: 'Caminatas',
+                              bici: 'Bicis', parapente: 'Parapente', aladelta: 'Ala delta', hike: 'Caminatas', fogata: 'Fogata',
                             };
                             return (
                               <optgroup key={tipo} label={etiqueta[tipo] ?? tipo}>
@@ -1114,12 +1151,14 @@ export default function CustomerDetailPage() {
                     : 'bg-[var(--color-adp-papel-3)] border-[var(--color-adp-borde)]'
               }`}
             >
-            <p className="text-sm text-[var(--color-adp-tinta-2)] mb-1">Saldo actual</p>
+            <p className="text-sm text-[var(--color-adp-tinta-2)] mb-1">
+              {customer.balance < 0 ? 'Saldo a favor' : 'Saldo actual'}
+            </p>
             <p className={`text-3xl font-black ${customer.balance > 0 ? 'text-[var(--color-adp-urgente)]' : customer.balance < 0 ? 'text-[var(--color-adp-pino)]' : 'text-[var(--color-adp-tinta-2)]'}`}>
-              {customer.balance > 0 ? formatPrice(customer.balance) : customer.balance < 0 ? `-${formatPrice(Math.abs(customer.balance))}` : '$0.00'}
+              {customer.balance > 0 ? formatPrice(customer.balance) : customer.balance < 0 ? formatPrice(Math.abs(customer.balance)) : '$0.00'}
             </p>
             <p className="text-xs text-[var(--color-adp-tinta-2)] mt-1">
-              {customer.balance > 0 ? 'Pendiente de pago' : customer.balance < 0 ? 'Crédito a favor' : 'Cuenta al día'}
+              {customer.balance > 0 ? 'Pendiente de pago' : customer.balance < 0 ? `Saldo a favor ${formatPrice(Math.abs(customer.balance))}` : 'Cuenta al día'}
             </p>
           </div>
         </div>
@@ -1370,7 +1409,10 @@ export default function CustomerDetailPage() {
                     )}
                     {totalPagadoResumen > 0 && (
                       <p className="text-[11px] text-[var(--color-adp-tinta-3)] mt-1">
-                        Pagado {formatPrice(totalPagadoResumen)} · Saldo {formatPrice(estado?.saldo ?? 0)}
+                        Pagado {formatPrice(totalPagadoResumen)} ·{' '}
+                        {(estado?.saldo ?? 0) < 0
+                          ? `Saldo a favor ${formatPrice(Math.abs(estado?.saldo ?? 0))}`
+                          : `Saldo ${formatPrice(estado?.saldo ?? 0)}`}
                       </p>
                     )}
                   </div>
@@ -1502,7 +1544,11 @@ export default function CustomerDetailPage() {
                                 )}
                               </span>
                               <span className={saldoDia > 0 ? "font-semibold text-[var(--color-adp-tinta)]" : "text-[var(--color-adp-pino)]"}>
-                                {saldoDia > 0 ? `Quedó ${formatPrice(saldoDia)}` : "Saldado"}
+                                {saldoDia > 0
+                                  ? `Quedó ${formatPrice(saldoDia)}`
+                                  : saldoDia < 0
+                                    ? `Saldo a favor ${formatPrice(Math.abs(saldoDia))}`
+                                    : "Saldado"}
                               </span>
                             </div>
                         </div>
