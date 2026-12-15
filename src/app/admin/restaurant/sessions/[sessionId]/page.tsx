@@ -92,6 +92,14 @@ export default function CloseSessionPage() {
     { method: 'CASH', amount: '' },
   ]);
 
+  // Asignar cliente a la sesión abierta (B3)
+  const [clientesLista, setClientesLista] = useState<Array<{ id: string; name: string; phone: string | null }>>([]);
+  const [clienteElegido, setClienteElegido] = useState('');
+  const [asignandoCliente, setAsignandoCliente] = useState(false);
+  const [asignarPin, setAsignarPin] = useState('');
+  const [mostrarReasignar, setMostrarReasignar] = useState(false);
+  const [avisoAsignar, setAvisoAsignar] = useState<{ ok: boolean; texto: string } | null>(null);
+
   const cargar = useCallback(async () => {
     const [rSesion, rCuenta] = await Promise.all([
       fetch(`/api/admin/restaurant/sessions/${sessionId}`),
@@ -129,7 +137,45 @@ export default function CloseSessionPage() {
 
   useEffect(() => {
     cargar().catch(() => setLoading(false));
+    fetch('/api/admin/restaurant/customers')
+      .then(r => (r.ok ? r.json() : []))
+      .then((d: Array<{ id: string; name: string; phone: string | null }>) => {
+        if (Array.isArray(d)) {
+          setClientesLista([...d].sort((a, b) => a.name.localeCompare(b.name, 'es')));
+        }
+      })
+      .catch(() => {});
   }, [cargar]);
+
+  async function handleAsignarCliente() {
+    if (!clienteElegido) return;
+    setAsignandoCliente(true);
+    setAvisoAsignar(null);
+    try {
+      const res = await fetch(`/api/admin/restaurant/sessions/${sessionId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerId: clienteElegido,
+          ...(session?.customer ? { supervisorPin: asignarPin.trim() } : {}),
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || 'No se pudo asignar el cliente');
+      setAvisoAsignar({
+        ok: true,
+        texto: `Cuenta asignada a ${d.session?.customer?.name ?? 'cliente'}. Todo el consumo de esta sesión pasa a su estado de cuenta.`,
+      });
+      setClienteElegido('');
+      setAsignarPin('');
+      setMostrarReasignar(false);
+      await cargar();
+    } catch (e) {
+      setAvisoAsignar({ ok: false, texto: e instanceof Error ? e.message : 'Error al asignar' });
+    } finally {
+      setAsignandoCliente(false);
+    }
+  }
 
   function addPaymentMethod() {
     setPayments([...payments, { method: 'CASH', amount: '' }]);
@@ -227,6 +273,98 @@ export default function CloseSessionPage() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Orders summary */}
         <div className="lg:col-span-2 space-y-4">
+          {/* Asignar cliente a esta sesión abierta (B3) */}
+          <div className="bg-white rounded-xl shadow-sm border border-[var(--color-adp-borde)] p-5">
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <div className="flex items-center gap-2">
+                <svg className="w-4 h-4 text-[var(--color-adp-pino)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                </svg>
+                <h2 className="text-base font-semibold text-[var(--color-adp-tinta)]">Cliente de esta cuenta</h2>
+              </div>
+              {session.customer && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMostrarReasignar(v => !v);
+                    setAvisoAsignar(null);
+                  }}
+                  className="text-xs font-medium text-[var(--color-adp-pino)] hover:underline"
+                >
+                  {mostrarReasignar ? 'Cancelar' : 'Cambiar cliente'}
+                </button>
+              )}
+            </div>
+
+            {session.customer ? (
+              <div className="flex items-center justify-between text-sm">
+                <Link
+                  href={`/admin/restaurant/customers/${session.customer.id}`}
+                  className="font-semibold text-[var(--color-adp-pino)] hover:underline"
+                >
+                  {session.customer.name}
+                </Link>
+                {session.customer.phone && (
+                  <span className="text-xs text-[var(--color-adp-tinta-2)]">{session.customer.phone}</span>
+                )}
+              </div>
+            ) : (
+              <p className="text-xs text-[var(--color-adp-tinta-2)] mb-3">
+                Esta cuenta no tiene cliente asignado. Asigna uno para pasar todo lo consumido a su estado de cuenta o permitir cobrar a crédito.
+              </p>
+            )}
+
+            {(!session.customer || mostrarReasignar) && (
+              <div className="mt-3 space-y-2">
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <select
+                    value={clienteElegido}
+                    onChange={e => setClienteElegido(e.target.value)}
+                    className="flex-1 px-3 py-2 border border-[var(--color-adp-borde-2)] rounded-lg text-sm bg-white focus:ring-2 focus:ring-[var(--color-adp-pino)]/40 outline-none"
+                  >
+                    <option value="">Selecciona un cliente…</option>
+                    {clientesLista
+                      .filter(c => c.id !== session.customer?.id)
+                      .map(c => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}{c.phone ? ` · ${c.phone}` : ''}
+                        </option>
+                      ))}
+                  </select>
+                  {session.customer && (
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={12}
+                      value={asignarPin}
+                      onChange={e => setAsignarPin(e.target.value)}
+                      placeholder="PIN supervisor"
+                      className="sm:w-36 px-3 py-2 border border-[var(--color-adp-borde-2)] rounded-lg text-sm bg-white"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleAsignarCliente}
+                    disabled={!clienteElegido || asignandoCliente}
+                    className="px-4 py-2 bg-[var(--color-adp-pino)] hover:bg-[var(--color-adp-pino-hondo)] disabled:opacity-40 text-white text-sm font-medium rounded-lg transition-colors"
+                  >
+                    {asignandoCliente ? 'Asignando…' : 'Asignar cliente'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {avisoAsignar && (
+              <p
+                className={`mt-2 text-xs ${
+                  avisoAsignar.ok ? 'text-[var(--color-adp-pino)]' : 'text-[var(--color-adp-urgente)]'
+                }`}
+              >
+                {avisoAsignar.texto}
+              </p>
+            )}
+          </div>
+
           {/* Alojamiento vinculado — cuenta unificada */}
           <PanelAlojamiento
             sessionId={sessionId}
@@ -282,6 +420,9 @@ export default function CloseSessionPage() {
                   {METHODS.map(m => (
                     <option key={m.value} value={m.value}>{m.label}</option>
                   ))}
+                  {session.customer && (
+                    <option value="ON_ACCOUNT">A su cuenta ({session.customer.name})</option>
+                  )}
                 </select>
                 {payments.length > 1 && (
                   <button type="button" onClick={() => removePayment(idx)} className="text-[var(--color-adp-urgente)] hover:text-[var(--color-adp-urgente)] text-xs">✕</button>

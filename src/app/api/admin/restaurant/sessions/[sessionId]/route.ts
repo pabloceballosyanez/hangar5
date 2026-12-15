@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { getStaffSession } from "@/lib/auth";
+import { autorizarSupervisor } from "@/lib/autorizacion";
 
 export const dynamic = "force-dynamic";
 
@@ -54,7 +55,16 @@ export async function GET(_req: NextRequest, { params }: Params) {
   }
 }
 
-// ─── PUT: close session with payment ─────────────────────────────────────────
+// ─── PUT: asignar cliente a sesión abierta O cerrar sesión con pago ─────────
+const assignCustomerSchema = z.object({
+  /** Asignar un cliente existente a esta sesión abierta (B3). */
+  customerId: z.string().min(1, "customerId requerido"),
+  /** Opcional: actualizar la etiqueta de la sesión. */
+  label: z.string().min(1).max(120).optional(),
+  /** PIN de supervisor: requerido si la sesión YA tenía otro cliente asignado. */
+  supervisorPin: z.string().optional().nullable(),
+});
+
 const closeSessionSchema = z.object({
   payments: z.array(z.object({
     /* ON_ACCOUNT incluido: el Modo Solo lo ofrece para clientes con
@@ -71,13 +81,165 @@ export async function PUT(req: NextRequest, { params }: Params) {
   try {
     const { sessionId } = await params;
 
-    /* Quién cierra la cuenta. Antes no se guardaba en ningún lado: los
+    /* Quién cierra o asigna la cuenta. Antes no se guardaba en ningún lado: los
        eventos de estado quedaban con actorName null y después no había
        forma de saber si fue la cocinera, el mesero o el admin. */
     const sesion = getStaffSession(req);
     const quien = sesion?.name ?? "Admin";
 
     const body = await req.json();
+
+    // ── Rama B3: asignar cliente a una sesión abierta (sin cerrarla) ────────
+    if (body && typeof body === "object" && "customerId" in body && !("payments" in body)) {
+      const parsedAssign = assignCustomerSchema.safeParse(body);
+      if (!parsedAssign.success) {
+        return NextResponse.json({ error: parsedAssign.error.flatten() }, { status: 400 });
+      }
+
+      const { customerId, label, supervisorPin } = parsedAssign.data;
+
+      const assignResult = await prisma.$transaction(async (tx) => {
+        const current = await tx.serviceSession.findUnique({
+          where: { id: sessionId },
+          include: {
+            customer: { select: { id: true, name: true } },
+            orders: {
+              where: { status: { not: "CANCELLED" } },
+              select: { id: true, total: true, paidAt: true, status: true },
+            },
+            servicios: {
+              select: { id: true, total: true, customerId: true },
+            },
+            ledgerEntries: {
+              where: { type: "CHARGE" },
+              select: { id: true, customerId: true, amount: true },
+            },
+          },
+        });
+
+        if (!current) throw new Error("NOT_FOUND");
+        if (current.status === "CLOSED") throw new Error("ALREADY_CLOSED");
+
+        const nuevoCliente = await tx.customer.findUnique({
+          where: { id: customerId },
+          select: { id: true, name: true, phone: true, email: true, hasCredit: true, isActive: true },
+        });
+        if (!nuevoCliente) throw new Error("CUSTOMER_NOT_FOUND");
+
+        // Si ya es el mismo cliente, idempotente sin duplicar cargos ni pedir PIN
+        if (current.customerId === nuevoCliente.id) {
+          return {
+            ok: true,
+            yaAsignado: true,
+            cargoDuplicadoEvitado: current.ledgerEntries.length > 0,
+            session: await tx.serviceSession.findUnique({
+              where: { id: sessionId },
+              include: { table: true, customer: true },
+            }),
+          };
+        }
+
+        // Si la sesión ya tenía OTRO cliente asignado, exigir PIN de supervisor
+        let autorizadoPor: string | null = null;
+        if (current.customerId && current.customerId !== nuevoCliente.id) {
+          const auth = await autorizarSupervisor(supervisorPin || "");
+          if (!auth.ok) {
+            throw new Error(`PIN_REQUERIDO:${auth.motivo || "PIN de supervisor inválido"}`);
+          }
+          autorizadoPor = auth.nombre ?? null;
+        }
+
+        const etiquetaFinal =
+          label?.trim() ||
+          (current.type === "TAB" && (!current.label || current.label.toLowerCase().includes("sin cliente"))
+            ? nuevoCliente.name
+            : current.label);
+
+        // 1. Asignar el cliente a la sesión (y convertir WALKIN sin mesa en TAB si aplica,
+        //    conservando TABLE si está atada a una mesa).
+        const updatedSession = await tx.serviceSession.update({
+          where: { id: sessionId },
+          data: {
+            customerId: nuevoCliente.id,
+            label: etiquetaFinal,
+          },
+          include: {
+            table: true,
+            customer: true,
+            orders: { select: { id: true, total: true, status: true, paidAt: true } },
+            payments: true,
+          },
+        });
+
+        // 2. Enlazar servicios de esta sesión que no tenían customerId (o apuntaban al anterior)
+        if (current.servicios.length > 0) {
+          await tx.servicioCuenta.updateMany({
+            where: { serviceSessionId: sessionId },
+            data: { customerId: nuevoCliente.id },
+          });
+        }
+
+        // 3. Enlazar pagos ya existentes de esta sesión que no tenían customerId
+        await tx.payment.updateMany({
+          where: { serviceSessionId: sessionId, customerId: null },
+          data: { customerId: nuevoCliente.id },
+        });
+
+        // 4. Si la sesión YA tenía cargos (CHARGE) en el libro del cliente anterior,
+        //    reversarlos con ADJUSTMENT negativo y moverlos al nuevo cliente (sin duplicar).
+        //    Si no tenía cargos todavía (lo normal en una sesión abierta sin cliente),
+        //    NO creamos CHARGE todavía: el cierre/cobro de la sesión lo hará una sola vez
+        //    con todo el consumo acumulado (órdenes + servicios).
+        let montoReasignadoEnLibro = 0;
+        if (current.customerId && current.ledgerEntries.length > 0) {
+          const totalCargadoPrevio = current.ledgerEntries
+            .filter((e) => e.customerId === current.customerId)
+            .reduce((s, e) => s + e.amount, 0);
+
+          if (totalCargadoPrevio > 0) {
+            const notaReasig = `Sesión "${current.label}" reasignada de ${current.customer?.name ?? "anterior"} a ${nuevoCliente.name}${autorizadoPor ? ` · autorizó ${autorizadoPor}` : ""}`;
+            await tx.customerLedgerEntry.create({
+              data: {
+                customerId: current.customerId,
+                amount: -totalCargadoPrevio,
+                type: "ADJUSTMENT",
+                serviceSessionId: sessionId,
+                note: notaReasig,
+              },
+            });
+            await tx.customerLedgerEntry.create({
+              data: {
+                customerId: nuevoCliente.id,
+                amount: totalCargadoPrevio,
+                type: "CHARGE",
+                serviceSessionId: sessionId,
+                note: notaReasig,
+              },
+            });
+            montoReasignadoEnLibro = totalCargadoPrevio;
+          }
+        }
+
+        const totalConsumoPendiente =
+          current.orders
+            .filter((o) => !o.paidAt && o.status !== "PAID")
+            .reduce((s, o) => s + o.total, 0) +
+          current.servicios.reduce((s, sv) => s + sv.total, 0);
+
+        return {
+          ok: true,
+          yaAsignado: false,
+          asignadoPor: quien,
+          autorizadoPor,
+          montoReasignadoEnLibro: montoReasignadoEnLibro / 100,
+          consumoEnSesion: totalConsumoPendiente / 100,
+          session: serialize(updatedSession as unknown as Record<string, unknown>),
+        };
+      });
+
+      return NextResponse.json(assignResult);
+    }
+
     const parsed = closeSessionSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
@@ -252,7 +414,7 @@ export async function PUT(req: NextRequest, { params }: Params) {
 
       const totalOwed = consumo + totalServicios + saldoAlojamiento;
 
-      const isCustomer = session.customerId && (session.type === "TAB" || session.type === "QR");
+      const isCustomer = Boolean(session.customerId);
       if (!isCustomer && totalPaid < totalOwed) {
         throw new Error("UNPAID_ORDERS");
       }
@@ -514,6 +676,15 @@ export async function PUT(req: NextRequest, { params }: Params) {
     const message = (err as Error).message;
     if (message === "NOT_FOUND") {
       return NextResponse.json({ error: "Sesión no encontrada" }, { status: 404 });
+    }
+    if (message === "CUSTOMER_NOT_FOUND") {
+      return NextResponse.json({ error: "Cliente no encontrado" }, { status: 404 });
+    }
+    if (message.startsWith("PIN_REQUERIDO:")) {
+      return NextResponse.json(
+        { error: message.replace("PIN_REQUERIDO:", "") },
+        { status: 403 }
+      );
     }
     if (message === "ALREADY_CLOSED") {
       return NextResponse.json({ error: "Sesión ya cerrada" }, { status: 409 });

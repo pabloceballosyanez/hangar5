@@ -454,6 +454,49 @@ export async function estadoCuentaCliente(customerId: string): Promise<EstadoCue
     });
   }
 
+  /* ── 4b. Transferencias de saldo entre clientes ───────────────────────
+     Las transferencias solo viven en CustomerLedgerEntry (no tienen Order ni
+     Payment porque no entra dinero a caja). Si no se incluyen aquí, el estado
+     de cuenta de A y B no explicaría por qué su saldo cambió. */
+  for (const e of cliente.ledgerEntries) {
+    if (!e.note || (!e.note.startsWith("Transferido de ") && !e.note.startsWith("Sesión "))) {
+      continue;
+    }
+    if (e.type === "CHARGE" && e.amount > 0) {
+      cargos.push({
+        tipo: "CARGO",
+        fecha: e.createdAt,
+        hora: horaMx(e.createdAt),
+        area: "Transferencia",
+        nombre: e.note,
+        cantidad: 1,
+        variante: null,
+        modificadores: [],
+        precioUnitario: e.amount / 100,
+        formaPago: "Transferencia de saldo",
+        metodo: "ON_ACCOUNT",
+        pagado: false,
+        total: e.amount / 100,
+      });
+    } else if (e.type === "ADJUSTMENT" && e.amount < 0) {
+      abonos.push({
+        tipo: "ABONO",
+        fecha: e.createdAt,
+        hora: horaMx(e.createdAt),
+        area: "Transferencia",
+        nombre: e.note,
+        cantidad: 1,
+        variante: null,
+        modificadores: [],
+        precioUnitario: Math.abs(e.amount) / 100,
+        formaPago: "Transferencia de saldo",
+        metodo: "TRANSFER",
+        pagado: true,
+        total: e.amount / 100,
+      });
+    }
+  }
+
   /* ── 5. Agrupar por día ───────────────────────────────────────────── */
   const todos = [...cargos, ...abonos].sort(
     (a, b) => a.fecha.getTime() - b.fecha.getTime()

@@ -152,6 +152,7 @@ const updateCustomerSchema = z.object({
   notes: z.string().optional().nullable(),
   isActive: z.boolean().optional(),
   hasCredit: z.boolean().optional(),
+  recordatoriosPausados: z.boolean().optional(),
   creditLimit: z.number().min(0).nullable().optional(), // en pesos; null = sin límite
 });
 

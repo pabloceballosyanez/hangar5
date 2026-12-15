@@ -354,6 +354,10 @@ export default function WaiterSessionPage() {
   const [showCuenta, setShowCuenta] = useState(false);
   const [closing, setClosing] = useState(false);
   const [delivering, setDelivering] = useState(false);
+  // Asignar cliente a sesión sin cliente (B3)
+  const [clientes, setClientes] = useState<Array<{ id: string; name: string }>>([]);
+  const [clienteSel, setClienteSel] = useState('');
+  const [asignando, setAsignando] = useState(false);
 
   const loadSession = useCallback(async () => {
     setLoading(true);
@@ -369,7 +373,34 @@ export default function WaiterSessionPage() {
   useEffect(() => {
     comprobarSesion().then(r => { if (r.estado === 'sin-sesion') router.replace('/login'); });
     loadSession();
+    fetch('/api/admin/restaurant/customers')
+      .then(r => (r.ok ? r.json() : []))
+      .then((d: Array<{ id: string; name: string }>) => {
+        if (Array.isArray(d)) setClientes([...d].sort((a, b) => a.name.localeCompare(b.name, 'es')));
+      })
+      .catch(() => {});
   }, [router, loadSession]);
+
+  const asignarCliente = async () => {
+    if (!clienteSel) return;
+    setAsignando(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/admin/restaurant/sessions/${sessionId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ customerId: clienteSel }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || 'No se pudo asignar el cliente');
+      setClienteSel('');
+      await loadSession();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Error al asignar cliente');
+    } finally {
+      setAsignando(false);
+    }
+  };
 
   const expandOrderDetail = async (orderId: string) => {
     setLoadingOrder(orderId);
@@ -466,6 +497,37 @@ export default function WaiterSessionPage() {
 
       <div className="px-4 py-5 space-y-5">
         {error && <div className="p-3 bg-red-950/50 border border-red-700/40 rounded-xl text-sm text-red-300">{error}</div>}
+
+        {session.status === 'OPEN' && !session.customer && (
+          <div className="p-3.5 bg-slate-900 border border-slate-800 rounded-xl space-y-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-300">
+              <svg className="w-4 h-4 text-amber-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+              </svg>
+              <span>Cuenta sin cliente — asignar a un cliente</span>
+            </div>
+            <div className="flex gap-2">
+              <select
+                value={clienteSel}
+                onChange={e => setClienteSel(e.target.value)}
+                className="flex-1 px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-white outline-none"
+              >
+                <option value="">Selecciona un cliente…</option>
+                {clientes.map(c => (
+                  <option key={c.id} value={c.id}>{c.name}</option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={asignarCliente}
+                disabled={!clienteSel || asignando}
+                className="px-4 py-2 bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-900 text-sm font-bold rounded-lg transition-colors"
+              >
+                {asignando ? 'Asignando…' : 'Asignar'}
+              </button>
+            </div>
+          </div>
+        )}
 
         {activeOrders.length === 0 ? (
           <div className="text-center py-8 text-slate-600">

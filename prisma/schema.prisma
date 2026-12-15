@@ -314,18 +314,39 @@ model Customer {
   email          String?                @unique
   password       String?
   notes          String?
-  hasCredit      Boolean                @default(true)
-  creditLimit    Int?                   // límite de crédito en centavos (null = sin límite)
-  isActive       Boolean                @default(true)
-  createdAt      DateTime               @default(now())
-  updatedAt      DateTime               @updatedAt
-  sessions       ServiceSession[]
-  ledgerEntries  CustomerLedgerEntry[]
-  bookings       Booking[]
-  payments       Payment[]
+  hasCredit             Boolean                @default(true)
+  creditLimit           Int?                   // límite de crédito en centavos (null = sin límite)
+  recordatoriosPausados Boolean                @default(false) // true = no incluir en recordatorios semanales de pago
+  isActive              Boolean                @default(true)
+  createdAt             DateTime               @default(now())
+  updatedAt             DateTime               @updatedAt
+  sessions              ServiceSession[]
+  ledgerEntries         CustomerLedgerEntry[]
+  bookings              Booking[]
+  payments              Payment[]
   /* Servicios cargados directo al cliente, sin cuenta de restaurante
      abierta: rentas de moto, vuelos en parapente. Ver ServicioCuenta. */
-  servicios      ServicioCuenta[]
+  servicios             ServicioCuenta[]
+  recordatorios         RecordatorioPago[]
+}
+
+model RecordatorioPago {
+  id             String   @id @default(cuid())
+  customerId     String
+  customer       Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  montoCentavos  Int      // saldo pendiente en centavos MXN al momento de enviar
+  linkPago       String?  // init_point de MercadoPago (null si faltó MP_ACCESS_TOKEN o hubo error)
+  mpPreferenceId String?  // id de la preferencia en MercadoPago
+  destinatario   String   // correo real al que salió (en modo prueba, el correo de prueba)
+  modoPrueba     Boolean  @default(false)
+  enviadoAt      DateTime @default(now())
+  estado         String   // "enviado" | "error"
+  errorDetalle   String?
+  semana         String   // "YYYY-WW" (ISO week en America/Mexico_City)
+
+  @@unique([customerId, semana])
+  @@index([semana])
+  @@index([enviadoAt])
 }
 
 model CustomerLedgerEntry {

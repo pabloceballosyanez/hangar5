@@ -59,6 +59,7 @@ interface Customer {
   balance: number;
   isActive: boolean;
   hasCredit: boolean;
+  recordatoriosPausados?: boolean;
   creditLimit: number | null;
   ledgerEntries: LedgerEntry[];
   sessions: Session[];
@@ -129,8 +130,22 @@ export default function CustomerDetailPage() {
   const [payAmount, setPayAmount] = useState('');
   const [payMethod, setPayMethod] = useState('CASH');
   const [payNote, setPayNote] = useState('');
+  const [paidByCustomerId, setPaidByCustomerId] = useState('');
+  const [paidByName, setPaidByName] = useState('');
+  const [paySupervisorPin, setPaySupervisorPin] = useState('');
   const [paying, setPaying] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
+
+  // Transferir / recibir saldo (B1) y lista de otros clientes (B1 / B2)
+  const [otrosClientes, setOtrosClientes] = useState<Array<{ id: string; name: string; balance: number }>>([]);
+  const [modoTransfer, setModoTransfer] = useState<null | 'enviar' | 'recibir'>(null);
+  const [transferOtroId, setTransferOtroId] = useState('');
+  const [transferMonto, setTransferMonto] = useState('');
+  const [transferMotivo, setTransferMotivo] = useState('');
+  const [transferPin, setTransferPin] = useState('');
+  const [transfiriendo, setTransfiriendo] = useState(false);
+  const [transferError, setTransferError] = useState<string | null>(null);
+  const [transferOk, setTransferOk] = useState<string | null>(null);
 
   /* ── Cargar un servicio a la cuenta abierta ──────────────────────────
      Vuelos, motos, bicis. El precio se congela en la cuenta al momento de
@@ -408,7 +423,20 @@ export default function CustomerDetailPage() {
       .then(r => r.ok ? r.json() : [])
       .then(d => setServiciosDirectos(Array.isArray(d) ? d : []))
       .catch(() => setServiciosDirectos([]));
-  }, []);
+
+    /* Otros clientes activos para transferir saldo, recibir saldo o pagar por otro. */
+    fetch('/api/admin/restaurant/customers')
+      .then(r => r.ok ? r.json() : [])
+      .then((d: Array<{ id: string; name: string; balance: number }>) => {
+        if (!Array.isArray(d)) return;
+        setOtrosClientes(
+          d
+            .filter(c => c.id !== customerId)
+            .sort((a, b) => a.name.localeCompare(b.name, 'es'))
+        );
+      })
+      .catch(() => setOtrosClientes([]));
+  }, [customerId]);
 
   /* Servicios ya cargados en cada cuenta abierta del cliente. */
   async function cargarServicios(sesiones: string[]) {
@@ -516,6 +544,11 @@ export default function CustomerDetailPage() {
     if (!customer) {
       return;
     }
+    const pagaOtro = Boolean(paidByCustomerId || paidByName.trim());
+    if (pagaOtro && !paySupervisorPin.trim()) {
+      setPayError('Ingresa el PIN de supervisor para registrar un pago hecho por otra persona');
+      return;
+    }
     setPaying(true);
     setPayError(null);
     setPaySuccess(false);
@@ -523,7 +556,14 @@ export default function CustomerDetailPage() {
       const res = await fetch(`/api/admin/restaurant/customers/${customerId}/payments`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ amount, method: payMethod, note: payNote.trim() || null }),
+        body: JSON.stringify({
+          amount,
+          method: payMethod,
+          note: payNote.trim() || null,
+          ...(paidByCustomerId ? { paidByCustomerId } : {}),
+          ...(!paidByCustomerId && paidByName.trim() ? { paidByName: paidByName.trim() } : {}),
+          ...(pagaOtro ? { supervisorPin: paySupervisorPin.trim() } : {}),
+        }),
       });
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
@@ -532,12 +572,82 @@ export default function CustomerDetailPage() {
       setPaySuccess(true);
       setShowPayForm(false);
       setPayNote('');
+      setPaidByCustomerId('');
+      setPaidByName('');
+      setPaySupervisorPin('');
       await loadCustomer();
       setTimeout(() => setPaySuccess(false), 4000);
     } catch (e) {
       setPayError(e instanceof Error ? e.message : 'Error');
     } finally {
       setPaying(false);
+    }
+  }
+
+  async function handleTransfer(e: React.FormEvent) {
+    e.preventDefault();
+    if (!customer || !modoTransfer) return;
+    if (!transferOtroId) {
+      setTransferError('Elige el otro cliente');
+      return;
+    }
+    const montoNum = parseFloat(transferMonto);
+    if (!Number.isFinite(montoNum) || montoNum <= 0) {
+      setTransferError('Ingresa un monto válido mayor a cero');
+      return;
+    }
+    if (!transferPin.trim()) {
+      setTransferError('Ingresa el PIN de supervisor');
+      return;
+    }
+
+    const fromId = modoTransfer === 'enviar' ? customerId : transferOtroId;
+    const toId = modoTransfer === 'enviar' ? transferOtroId : customerId;
+
+    setTransfiriendo(true);
+    setTransferError(null);
+    setTransferOk(null);
+    try {
+      const res = await fetch(`/api/admin/restaurant/customers/${fromId}/transferir`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          toCustomerId: toId,
+          amount: montoNum,
+          motivo: transferMotivo.trim() || null,
+          supervisorPin: transferPin.trim(),
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(d.error || 'No se pudo transferir el saldo');
+      }
+      setTransferOk(
+        `Transferidos ${formatPrice(d.monto)} de ${d.origen.name} a ${d.destino.name} (${d.referencia})`
+      );
+      setModoTransfer(null);
+      setTransferOtroId('');
+      setTransferMonto('');
+      setTransferMotivo('');
+      setTransferPin('');
+      await loadCustomer();
+      // Refrescar saldos de otros clientes en el selector
+      fetch('/api/admin/restaurant/customers')
+        .then(r => r.ok ? r.json() : [])
+        .then((lista: Array<{ id: string; name: string; balance: number }>) => {
+          if (Array.isArray(lista)) {
+            setOtrosClientes(
+              lista
+                .filter(c => c.id !== customerId)
+                .sort((a, b) => a.name.localeCompare(b.name, 'es'))
+            );
+          }
+        })
+        .catch(() => {});
+    } catch (e) {
+      setTransferError(e instanceof Error ? e.message : 'Error al transferir');
+    } finally {
+      setTransfiriendo(false);
     }
   }
 
@@ -692,6 +802,35 @@ export default function CustomerDetailPage() {
             >
               {deleting ? '⋯' : customer.hasCredit ? '📋 Con crédito' : '📋 Sin crédito'}
             </button>
+            {/* Toggle pausar recordatorios de pago */}
+            <button
+              onClick={async () => {
+                const pausar = !customer.recordatoriosPausados;
+                setDeleting(true);
+                try {
+                  const res = await fetch(`/api/admin/restaurant/customers/${customerId}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ recordatoriosPausados: pausar }),
+                  });
+                  if (!res.ok) throw new Error('Error');
+                  setCustomer({ ...customer, recordatoriosPausados: pausar });
+                } catch {
+                  alert('No se pudo actualizar los recordatorios');
+                } finally {
+                  setDeleting(false);
+                }
+              }}
+              disabled={deleting}
+              className={`px-3 py-1.5 text-xs font-medium rounded-lg border disabled:opacity-50 transition-colors ${
+                customer.recordatoriosPausados
+                  ? 'bg-[var(--color-adp-papel-3)] text-[var(--color-adp-tinta)] border-[var(--color-adp-borde-2)]'
+                  : 'bg-white text-[var(--color-adp-tinta-2)] border-[var(--color-adp-borde-2)] hover:text-[var(--color-adp-tinta)]'
+              }`}
+              title="Excluir o incluir a este cliente en los recordatorios semanales de pago"
+            >
+              {customer.recordatoriosPausados ? 'Recordatorios pausados' : 'Recordatorios activos'}
+            </button>
             <button
             onClick={async () => {
               const action = customer.isActive ? 'desactivar' : 'reactivar';
@@ -766,26 +905,202 @@ export default function CustomerDetailPage() {
               )}
             </p>
           </div>
-          {!showPayForm ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {!showPayForm ? (
+              <button
+                onClick={() => {
+                  setShowPayForm(true);
+                  setModoTransfer(null);
+                  setPayAmount(customer.balance > 0 ? aPesos(customer.balance) : '');
+                  setPayError(null);
+                }}
+                className="px-4 py-2 bg-[var(--color-adp-pino)] hover:bg-[var(--color-adp-pino-hondo)] active:scale-95 text-white text-sm font-bold rounded-lg transition-all shadow-sm"
+              >
+                Registrar pago
+              </button>
+            ) : (
+              <button
+                onClick={() => setShowPayForm(false)}
+                className="px-4 py-2 bg-[var(--color-adp-borde)] hover:bg-[var(--color-adp-borde-2)] text-[var(--color-adp-tinta)] text-sm font-medium rounded-lg transition-all"
+              >
+                Cancelar pago
+              </button>
+            )}
+
+            {customer.balance > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const abrir = modoTransfer !== 'enviar';
+                  setModoTransfer(abrir ? 'enviar' : null);
+                  setShowPayForm(false);
+                  setTransferOtroId('');
+                  setTransferMonto(aPesos(customer.balance));
+                  setTransferMotivo('');
+                  setTransferPin('');
+                  setTransferError(null);
+                }}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium rounded-lg border transition-colors ${
+                  modoTransfer === 'enviar'
+                    ? 'bg-[var(--color-adp-tinta)] text-white border-[var(--color-adp-tinta)]'
+                    : 'bg-white text-[var(--color-adp-tinta)] border-[var(--color-adp-borde-2)] hover:bg-[var(--color-adp-papel-3)]'
+                }`}
+              >
+                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M17 8l4 4m0 0l-4 4m4-4H3" />
+                </svg>
+                Transferir saldo
+              </button>
+            )}
+
             <button
+              type="button"
               onClick={() => {
-                setShowPayForm(true);
-                setPayAmount(customer.balance > 0 ? aPesos(customer.balance) : '');
-                setPayError(null);
+                const abrir = modoTransfer !== 'recibir';
+                setModoTransfer(abrir ? 'recibir' : null);
+                setShowPayForm(false);
+                setTransferOtroId('');
+                setTransferMonto('');
+                setTransferMotivo('');
+                setTransferPin('');
+                setTransferError(null);
               }}
-              className="px-5 py-2.5 bg-[var(--color-adp-pino)] hover:bg-[var(--color-adp-pino-hondo)] active:scale-95 text-white text-sm font-bold rounded-lg transition-all shadow-sm"
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium rounded-lg border transition-colors ${
+                modoTransfer === 'recibir'
+                  ? 'bg-[var(--color-adp-tinta)] text-white border-[var(--color-adp-tinta)]'
+                  : 'bg-white text-[var(--color-adp-tinta)] border-[var(--color-adp-borde-2)] hover:bg-[var(--color-adp-papel-3)]'
+              }`}
             >
-              Registrar pago
+              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M7 16l-4-4m0 0l4-4m-4 4h18" />
+              </svg>
+              Recibir saldo de otro cliente
             </button>
-          ) : (
-            <button
-              onClick={() => setShowPayForm(false)}
-              className="px-4 py-2 bg-[var(--color-adp-borde)] hover:bg-[var(--color-adp-borde)] text-[var(--color-adp-tinta)] text-sm font-medium rounded-lg transition-all"
-            >
-              Cancelar
-            </button>
-          )}
+          </div>
         </div>
+
+        {/* Confirmación de transferencia */}
+        {transferOk && (
+          <div className="mt-3 p-3 rounded-lg bg-white border border-[var(--color-adp-pino)] text-sm text-[var(--color-adp-pino)] font-medium flex items-center justify-between gap-2">
+            <span>{transferOk}</span>
+            <button type="button" onClick={() => setTransferOk(null)} className="text-xs underline">
+              Cerrar
+            </button>
+          </div>
+        )}
+
+        {/* Formulario de transferencia de saldo (B1) */}
+        {modoTransfer && (
+          <form onSubmit={handleTransfer} className="mt-4 bg-white rounded-lg border border-[var(--color-adp-borde-2)] p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <p className="text-sm font-semibold text-[var(--color-adp-tinta)]">
+                {modoTransfer === 'enviar'
+                  ? `Transferir deuda de ${customer.name} a otro cliente`
+                  : `Recibir deuda de otro cliente en la cuenta de ${customer.name}`}
+              </p>
+              <button
+                type="button"
+                onClick={() => setModoTransfer(null)}
+                className="text-xs text-[var(--color-adp-tinta-2)] hover:text-[var(--color-adp-tinta)]"
+              >
+                Cancelar
+              </button>
+            </div>
+            <p className="text-xs text-[var(--color-adp-tinta-2)]">
+              Traspaso entre libros contables (no entra ni sale efectivo de caja). Requiere PIN de supervisor.
+            </p>
+            {transferError && (
+              <p className="text-sm text-white bg-[var(--color-adp-urgente)] p-3 rounded-lg">{transferError}</p>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs text-[var(--color-adp-tinta-2)] mb-1">
+                  {modoTransfer === 'enviar' ? 'Cliente que asume la deuda' : 'Cliente con deuda a transferir'}
+                </label>
+                <select
+                  value={transferOtroId}
+                  onChange={e => {
+                    const id = e.target.value;
+                    setTransferOtroId(id);
+                    if (modoTransfer === 'recibir') {
+                      const elegido = otrosClientes.find(c => c.id === id);
+                      if (elegido && elegido.balance > 0) {
+                        setTransferMonto(aPesos(elegido.balance));
+                      }
+                    }
+                  }}
+                  className="w-full px-3 py-2 border border-[var(--color-adp-borde-2)] rounded-lg text-sm bg-white focus:ring-2 focus:ring-[var(--color-adp-pino)]/40 outline-none"
+                  required
+                >
+                  <option value="">Elige un cliente…</option>
+                  {(modoTransfer === 'recibir'
+                    ? otrosClientes.filter(c => c.balance > 0)
+                    : otrosClientes
+                  ).map(c => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                      {c.balance > 0 ? ` (debe ${formatPrice(c.balance)})` : ''}
+                    </option>
+                  ))}
+                </select>
+                {modoTransfer === 'recibir' && otrosClientes.filter(c => c.balance > 0).length === 0 && (
+                  <p className="text-[11px] text-[var(--color-adp-tinta-2)] mt-1">
+                    Ningún otro cliente tiene saldo pendiente en este momento.
+                  </p>
+                )}
+              </div>
+              <div>
+                <label className="block text-xs text-[var(--color-adp-tinta-2)] mb-1">Monto a transferir (MXN)</label>
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-adp-tinta-2)] font-medium">$</span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    value={transferMonto}
+                    onChange={e => setTransferMonto(e.target.value)}
+                    className="w-full pl-7 pr-3 py-2 border border-[var(--color-adp-borde-2)] rounded-lg text-sm focus:ring-2 focus:ring-[var(--color-adp-pino)]/40 outline-none"
+                    required
+                  />
+                </div>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-2">
+                <label className="block text-xs text-[var(--color-adp-tinta-2)] mb-1">Motivo (opcional)</label>
+                <input
+                  type="text"
+                  value={transferMotivo}
+                  onChange={e => setTransferMotivo(e.target.value)}
+                  placeholder="Ej: paga la cuenta del grupo / se hospeda con él"
+                  className="w-full px-3 py-2 border border-[var(--color-adp-borde-2)] rounded-lg text-sm focus:ring-2 focus:ring-[var(--color-adp-pino)]/40 outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-[var(--color-adp-tinta-2)] mb-1">PIN de supervisor</label>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={12}
+                  value={transferPin}
+                  onChange={e => setTransferPin(e.target.value)}
+                  placeholder="••••"
+                  className="w-full px-3 py-2 border border-[var(--color-adp-borde-2)] rounded-lg text-sm focus:ring-2 focus:ring-[var(--color-adp-pino)]/40 outline-none"
+                  required
+                />
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={transfiriendo}
+              className="w-full py-2.5 bg-[var(--color-adp-pino)] hover:bg-[var(--color-adp-pino-hondo)] text-white text-sm font-bold rounded-lg transition-all disabled:opacity-50"
+            >
+              {transfiriendo
+                ? 'Transfiriendo…'
+                : `Confirmar transferencia de ${formatPrice(parseFloat(transferMonto) || 0)}`}
+            </button>
+          </form>
+        )}
 
         {/* Payment form */}
         {showPayForm && (
@@ -835,7 +1150,7 @@ export default function CustomerDetailPage() {
                 <select
                   value={payMethod}
                   onChange={e => setPayMethod(e.target.value)}
-                  className="w-full px-3 py-2 border border-[var(--color-adp-borde-2)] rounded-lg text-sm focus:ring-2 focus:ring-[var(--color-adp-pino)]/40 outline-none"
+                  className="w-full px-3 py-2 border border-[var(--color-adp-borde-2)] rounded-lg text-sm focus:ring-2 focus:ring-[var(--color-adp-pino)]/40 outline-none bg-white"
                 >
                   {Object.entries(methodLabels).map(([k, v]) => (
                     <option key={k} value={k}>{v}</option>
@@ -843,6 +1158,58 @@ export default function CustomerDetailPage() {
                 </select>
               </div>
             </div>
+
+            {/* Pagar por otro (B2): campo opcional "Paga otro cliente" */}
+            <div className="p-3 rounded-lg bg-[var(--color-adp-papel)] border border-[var(--color-adp-borde)] space-y-2">
+              <label className="block text-xs font-medium text-[var(--color-adp-tinta)]">
+                ¿Paga otra persona por {customer.name}? (opcional)
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <select
+                  value={paidByCustomerId}
+                  onChange={e => {
+                    setPaidByCustomerId(e.target.value);
+                    if (e.target.value) setPaidByName('');
+                  }}
+                  className="w-full px-3 py-2 border border-[var(--color-adp-borde-2)] rounded-lg text-sm bg-white focus:ring-2 focus:ring-[var(--color-adp-pino)]/40 outline-none"
+                >
+                  <option value="">Paga el mismo cliente ({customer.name})</option>
+                  {otrosClientes.map(c => (
+                    <option key={c.id} value={c.id}>Paga: {c.name}</option>
+                  ))}
+                </select>
+                {!paidByCustomerId && (
+                  <input
+                    type="text"
+                    value={paidByName}
+                    onChange={e => setPaidByName(e.target.value)}
+                    placeholder="O escribe nombre de quien paga"
+                    className="w-full px-3 py-2 border border-[var(--color-adp-borde-2)] rounded-lg text-sm bg-white focus:ring-2 focus:ring-[var(--color-adp-pino)]/40 outline-none"
+                  />
+                )}
+              </div>
+              {(paidByCustomerId || paidByName.trim()) && (
+                <div className="pt-1">
+                  <label className="block text-xs text-[var(--color-adp-tinta-2)] mb-1">
+                    PIN de supervisor (requerido cuando paga un tercero)
+                  </label>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={12}
+                    value={paySupervisorPin}
+                    onChange={e => setPaySupervisorPin(e.target.value)}
+                    placeholder="••••"
+                    className="w-full sm:w-44 px-3 py-2 border border-[var(--color-adp-borde-2)] rounded-lg text-sm bg-white focus:ring-2 focus:ring-[var(--color-adp-pino)]/40 outline-none"
+                    required
+                  />
+                  <p className="text-[11px] text-[var(--color-adp-tinta-2)] mt-1">
+                    El dinero entra a caja y reduce la deuda de {customer.name}; queda registro de quién pagó sin tocar el libro del pagador.
+                  </p>
+                </div>
+              )}
+            </div>
+
             <div>
               <label className="block text-xs text-[var(--color-adp-tinta-2)] mb-1">Nota (opcional)</label>
               <input

@@ -698,6 +698,22 @@ export default function SoloOrdersPanel({
 
   // ── Load open sessions ────────────────────────────────────────────────────
 
+  const [clientesAsignar, setClientesAsignar] = useState<Array<{ id: string; name: string }>>([]);
+  const [clienteAsignarId, setClienteAsignarId] = useState('');
+  const [asignandoCliente, setAsignandoCliente] = useState(false);
+  const [errorAsignar, setErrorAsignar] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetch('/api/admin/restaurant/customers')
+      .then(r => (r.ok ? r.json() : []))
+      .then((d: Array<{ id: string; name: string }>) => {
+        if (Array.isArray(d)) {
+          setClientesAsignar([...d].sort((a, b) => a.name.localeCompare(b.name, 'es')));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   const loadSessions = useCallback(async () => {
     try {
       const res = await fetch('/api/admin/restaurant/sessions?status=OPEN');
@@ -761,6 +777,28 @@ export default function SoloOrdersPanel({
   }, [loadSessions, loadSessionDetail, selectedSessionId]);
 
   // ── Deliver ready items ───────────────────────────────────────────────────
+
+  const asignarClienteASesion = async () => {
+    if (!selectedSessionId || !clienteAsignarId) return;
+    setAsignandoCliente(true);
+    setErrorAsignar(null);
+    try {
+      const res = await fetch(`/api/admin/restaurant/sessions/${selectedSessionId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ customerId: clienteAsignarId }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || 'No se pudo asignar el cliente');
+      setClienteAsignarId('');
+      await Promise.all([loadSessions(), loadSessionDetail(selectedSessionId, true)]);
+      onMutate?.();
+    } catch (e) {
+      setErrorAsignar(e instanceof Error ? e.message : 'Error al asignar');
+    } finally {
+      setAsignandoCliente(false);
+    }
+  };
 
   const deliverReadyItems = async (orderId: string) => {
     setDelivering(true);
@@ -1000,6 +1038,39 @@ export default function SoloOrdersPanel({
                 </button>
               )}
             </div>
+
+            {/* ── Asignar cliente si la sesión está abierta sin cliente (B3) ─ */}
+            {sessionDetail.status === 'OPEN' && !sessionDetail.customer && (
+              <div className="mb-4 p-3 rounded-xl border border-[var(--color-hair)] op-surface space-y-2">
+                <div className="flex items-center gap-1.5 op-micro text-ash font-semibold">
+                  <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                  </svg>
+                  <span>Asignar cliente a esta cuenta</span>
+                </div>
+                <div className="flex gap-2">
+                  <select
+                    value={clienteAsignarId}
+                    onChange={e => setClienteAsignarId(e.target.value)}
+                    className="flex-1 px-2.5 py-1.5 rounded-lg border border-[var(--color-hair)] bg-white text-[var(--color-adp-tinta)] op-small outline-none"
+                  >
+                    <option value="">Selecciona un cliente…</option>
+                    {clientesAsignar.map(c => (
+                      <option key={c.id} value={c.id}>{c.name}</option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={asignarClienteASesion}
+                    disabled={!clienteAsignarId || asignandoCliente}
+                    className="px-3 py-1.5 rounded-lg bg-[var(--color-adp-pino)] text-white op-small font-semibold disabled:opacity-40"
+                  >
+                    {asignandoCliente ? 'Asignando…' : 'Asignar'}
+                  </button>
+                </div>
+                {errorAsignar && <p className="op-micro text-red-600">{errorAsignar}</p>}
+              </div>
+            )}
 
             {/* ── Orders ─────────────────────────────────────────────────── */}
             {activeOrders.length === 0 ? (

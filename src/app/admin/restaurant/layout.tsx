@@ -60,6 +60,7 @@ const sidebarGroups = [
     titulo: 'Análisis',
     links: [
       { href: '/admin/reportes/dashboard', label: 'Dashboard' },
+      { href: '/admin/restaurant/recordatorios', label: 'Recordatorios de pago' },
       { href: '/admin/restaurant/reports/cocina', label: 'Cocina del día' },
       { href: '/admin/restaurant/reports', label: 'Reportes', icon: '📊' },
       { href: '/admin/restaurant/fixed-expenses', label: 'Gastos Fijos', icon: '💰' },

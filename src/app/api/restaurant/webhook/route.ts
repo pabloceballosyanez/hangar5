@@ -49,6 +49,67 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ received: true });
     }
 
+    // 0. Pago de saldo desde recordatorio semanal ("SALDO:<customerId>:<semana>")
+    if (externalRef.startsWith("SALDO:")) {
+      const [, customerId, semana] = externalRef.split(":");
+      const mpIdStr = String(mpPayment.id ?? "");
+      if (customerId && mpIdStr) {
+        // Idempotencia: si ya acreditamos este mpPaymentId, no duplicar
+        const yaExiste = await prisma.payment.findFirst({
+          where: { mpPaymentId: mpIdStr, status: "COMPLETED" },
+          select: { id: true },
+        });
+        if (yaExiste) {
+          return NextResponse.json({
+            received: true,
+            tipo: "recordatorio_saldo",
+            customerId,
+            duplicado: true,
+          });
+        }
+
+        const montoPesos = Number(mpPayment.transaction_amount ?? 0);
+        const montoCentavos = Math.round(montoPesos * 100);
+        if (montoCentavos > 0) {
+          const cliente = await prisma.customer.findUnique({
+            where: { id: customerId },
+            select: { id: true, name: true },
+          });
+          if (cliente) {
+            const ahora = new Date();
+            await prisma.$transaction(async (tx) => {
+              await tx.payment.create({
+                data: {
+                  customerId,
+                  amount: montoCentavos,
+                  method: "MP",
+                  status: "COMPLETED",
+                  mpPaymentId: mpIdStr,
+                  note: `Pago en línea desde recordatorio semanal (${semana || ""})`,
+                  paidAt: ahora,
+                },
+              });
+              await tx.customerLedgerEntry.create({
+                data: {
+                  customerId,
+                  amount: -montoCentavos,
+                  type: "PAYMENT",
+                  note: `Pago Mercado Pago (recordatorio ${semana || ""} · MP #${mpIdStr})`,
+                },
+              });
+            });
+            return NextResponse.json({
+              received: true,
+              tipo: "recordatorio_saldo",
+              customerId,
+              montoCentavos,
+            });
+          }
+        }
+      }
+      return NextResponse.json({ received: true, tipo: "recordatorio_saldo" });
+    }
+
     // 1. Orden creada antes de MercadoPago (PENDING_PAYMENT)
     const res = await confirmarPagoOrden(externalRef, { id: mpPayment.id });
     if (!res.notFound) {
