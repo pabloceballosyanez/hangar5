@@ -224,12 +224,27 @@ export async function PUT(
       let nuevoTotal: number | undefined;
       let nuevoSubtotal: number | undefined;
 
-      if (newStatus === "CANCELLED" && reparto) {
+      /* Solo recalcular Order.total si REALMENTE se canceló al menos un
+         renglón. Si todos los ítems ya estaban READY/SERVED y no se canceló
+         nada, no tocar Order.total (evita pisar extras ya cobrables).
+         Y al recalcular, sumar los priceDelta de los modificadores salvo
+         en órdenes MOSTRADOR/ONLINE donde unitPrice ya los incluye. */
+      if (newStatus === "CANCELLED" && reparto && reparto.seCancelan.length > 0) {
         const vivos = await tx.orderItem.findMany({
           where: { orderId, status: { not: "CANCELLED" } },
-          select: { quantity: true, unitPrice: true },
+          select: {
+            quantity: true,
+            unitPrice: true,
+            modifiers: { select: { priceDelta: true } },
+          },
         });
-        nuevoSubtotal = vivos.reduce((s, i) => s + i.unitPrice * i.quantity, 0);
+        const unitIncluyeMods = order.source === "MOSTRADOR" || order.source === "ONLINE";
+        nuevoSubtotal = vivos.reduce((s, i) => {
+          const extras = unitIncluyeMods
+            ? 0
+            : i.modifiers.reduce((mSum, m) => mSum + (m.priceDelta || 0), 0);
+          return s + (i.unitPrice + extras) * i.quantity;
+        }, 0);
         nuevoTotal = nuevoSubtotal;
       }
 
@@ -260,6 +275,7 @@ export async function PUT(
           status: estadoFinal,
           ...(nuevoTotal !== undefined ? { total: nuevoTotal } : {}),
           ...(nuevoSubtotal !== undefined ? { subtotal: nuevoSubtotal } : {}),
+          ...(newStatus === "PAID" && !order.paidAt ? { paidAt: new Date() } : {}),
         },
         include: {
           orderItems: true,
@@ -283,56 +299,66 @@ export async function PUT(
         const pending = updated.payments.find((p) => p.status === "PENDING");
         const saldandoCredito = pending?.method === "ON_ACCOUNT";
 
-        if (saldandoCredito && updated.serviceSession?.customerId) {
-          await tx.customerLedgerEntry.create({
-            data: {
-              customerId: updated.serviceSession.customerId,
-              amount: -order.total, // negativo = pago, baja el saldo
-              type: "PAYMENT",
-              serviceSessionId: updated.serviceSessionId,
-              note: `Pago de orden #${order.id.slice(-6)}`,
-            },
-          });
-        } else if (paymentMethod === "ON_ACCOUNT") {
-          const customerId = updated.serviceSession?.customerId;
-          if (customerId) {
+        /* Idempotencia: si esta orden YA tiene pagos COMPLETED que cubren
+           su total (por ejemplo, cobrada antes desde PUT /sessions/[id]),
+           NO volver a crear un Payment ni otro CHARGE en el libro. */
+        const pagadoCompletado = updated.payments
+          .filter((p) => p.status === "COMPLETED")
+          .reduce((s, p) => s + p.amount, 0);
+        const yaCubierta = order.total > 0 && pagadoCompletado >= order.total;
+
+        if (!yaCubierta) {
+          if (saldandoCredito && updated.serviceSession?.customerId) {
             await tx.customerLedgerEntry.create({
               data: {
-                customerId,
-                amount: order.total,
-                type: "CHARGE",
+                customerId: updated.serviceSession.customerId,
+                amount: -order.total, // negativo = pago, baja el saldo
+                type: "PAYMENT",
                 serviceSessionId: updated.serviceSessionId,
-                note: `Orden #${order.id.slice(-6)}`,
+                note: `Pago de orden #${order.id.slice(-6)}`,
+              },
+            });
+          } else if (paymentMethod === "ON_ACCOUNT") {
+            const customerId = updated.serviceSession?.customerId;
+            if (customerId) {
+              await tx.customerLedgerEntry.create({
+                data: {
+                  customerId,
+                  amount: order.total,
+                  type: "CHARGE",
+                  serviceSessionId: updated.serviceSessionId,
+                  note: `Orden #${order.id.slice(-6)}`,
+                },
+              });
+            }
+          }
+
+          // Complete any pending payment first
+          if (pending) {
+            await tx.payment.update({
+              where: { id: pending.id },
+              data: {
+                status: "COMPLETED",
+                paidAt: new Date(),
+                // Si se está saldando un crédito, se guarda cómo entró
+                // el dinero de verdad; si no, se respeta el método.
+                method: saldandoCredito ? paymentMethod : pending.method === "MP" ? paymentMethod : pending.method,
+              },
+            });
+          } else {
+            await tx.payment.create({
+              data: {
+                orderId,
+                amount: order.total,
+                method: paymentMethod,
+                status: "COMPLETED",
+                paidAt: new Date(),
+                ...(paymentMethod === "ON_ACCOUNT" && updated.serviceSession?.customerId
+                  ? { customerId: updated.serviceSession.customerId }
+                  : {}),
               },
             });
           }
-        }
-
-        // Complete any pending payment first
-        if (pending) {
-          await tx.payment.update({
-            where: { id: pending.id },
-            data: {
-              status: "COMPLETED",
-              paidAt: new Date(),
-              // Si se está saldando un crédito, se guarda cómo entró
-              // el dinero de verdad; si no, se respeta el método.
-              method: saldandoCredito ? paymentMethod : pending.method === "MP" ? paymentMethod : pending.method,
-            },
-          });
-        } else {
-          await tx.payment.create({
-            data: {
-              orderId,
-              amount: order.total,
-              method: paymentMethod,
-              status: "COMPLETED",
-              paidAt: new Date(),
-              ...(paymentMethod === "ON_ACCOUNT" && updated.serviceSession?.customerId
-                ? { customerId: updated.serviceSession.customerId }
-                : {}),
-            },
-          });
         }
 
         // Auto-close session if all orders are now PAID (only if order has a session)

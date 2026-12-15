@@ -104,7 +104,18 @@ export async function PUT(req: NextRequest, { params }: Params) {
     const result = await prisma.$transaction(async (tx) => {
       const session = await tx.serviceSession.findUnique({
         where: { id: sessionId },
-        include: { orders: true, customer: true, booking: true },
+        include: {
+          orders: {
+            include: {
+              payments: {
+                where: { status: "COMPLETED" },
+                select: { id: true, amount: true, method: true },
+              },
+            },
+          },
+          customer: true,
+          booking: true,
+        },
       });
 
       if (!session) throw new Error("NOT_FOUND");
@@ -149,11 +160,27 @@ export async function PUT(req: NextRequest, { params }: Params) {
       );
 
       /* Órdenes con dinero pendiente. Ahora la verdad del pago vive en
-         paidAt, no en status: status es el carril de la cocina. */
-      const unpaidOrders = session.orders.filter(
-        (o) => o.status !== "CANCELLED" && !o.paidAt && o.status !== "PAID"
+         paidAt Y en sus Payment COMPLETED: si una orden ya tiene pagos
+         COMPLETED cubriendo su total (por ejemplo, cobros previos o antes
+         del backfill de paidAt), NO se vuelve a cobrar aunque siga sin
+         entregar. */
+      const ordersNoCanceladas = session.orders.filter(
+        (o) => o.status !== "CANCELLED"
+      );
+      const yaCubiertaPorPagos = (o: (typeof ordersNoCanceladas)[number]) => {
+        const pagado = o.payments.reduce((s, p) => s + p.amount, 0);
+        return o.total > 0 && pagado >= o.total;
+      };
+      const unpaidOrders = ordersNoCanceladas.filter(
+        (o) => !o.paidAt && o.status !== "PAID" && !yaCubiertaPorPagos(o)
       );
       const consumo = unpaidOrders.reduce((sum, o) => sum + o.total, 0);
+
+      /* Si hay órdenes con paidAt = null que YA tenían Payment COMPLETED
+         cubriendo su total, se normaliza su paidAt para cerrar la grieta. */
+      const ordenesParaNormalizarPaidAt = ordersNoCanceladas.filter(
+        (o) => !o.paidAt && yaCubiertaPorPagos(o)
+      );
 
       /* Servicios vendidos en la cuenta: motos, bicis, vuelos. Se cobran
          junto con la comida, en el mismo ticket. Antes no existían y la
@@ -161,7 +188,43 @@ export async function PUT(req: NextRequest, { params }: Params) {
       const serviciosDeLaCuenta = await tx.servicioCuenta.findMany({
         where: { serviceSessionId: sessionId },
       });
-      const totalServicios = serviciosDeLaCuenta.reduce((sum, s) => sum + s.total, 0);
+      const totalServiciosBruto = serviciosDeLaCuenta.reduce((sum, s) => sum + s.total, 0);
+
+      /* Lo que ya se cubrió previamente a nivel sesión (sin orden) o en el
+         libro de cargos de esta sesión, para que re-invocar PUT sobre una
+         sesión que siguió OPEN por falta de entrega sea 100% idempotente. */
+      const pagosPreviosSesion = await tx.payment.aggregate({
+        where: {
+          serviceSessionId: sessionId,
+          orderId: null,
+          status: "COMPLETED",
+          method: { not: "ON_ACCOUNT" },
+        },
+        _sum: { amount: true },
+      });
+      const yaPagadoNivelSesion = pagosPreviosSesion._sum.amount ?? 0;
+
+      const cargosPreviosLibro = session.customerId
+        ? await tx.customerLedgerEntry.aggregate({
+            where: {
+              serviceSessionId: sessionId,
+              customerId: session.customerId,
+              type: "CHARGE",
+            },
+            _sum: { amount: true },
+          })
+        : { _sum: { amount: 0 } };
+      const yaCargadoEnLibro = cargosPreviosLibro._sum.amount ?? 0;
+
+      const consumoYaCubierto = ordersNoCanceladas
+        .filter((o) => o.paidAt || o.status === "PAID" || yaCubiertaPorPagos(o))
+        .reduce((s, o) => s + o.total, 0);
+      /* Crédito previo en libro que exceda órdenes ya marcadas a cuenta,
+         más pagos de sesión sin orden: cubre servicios ya cobrados antes. */
+      const totalServicios = Math.max(
+        0,
+        totalServiciosBruto - yaPagadoNivelSesion - Math.max(0, yaCargadoEnLibro - consumoYaCubierto)
+      );
 
       /* Cuenta unificada: si esta cuenta está vinculada a una reserva y
          se pidió cobrar el alojamiento, se suma lo que falte pagar de la
@@ -194,71 +257,196 @@ export async function PUT(req: NextRequest, { params }: Params) {
         throw new Error("UNPAID_ORDERS");
       }
 
-      /* ── UN SOLO Payment por cobro ────────────────────────────────────
+      /* ── UN SOLO Payment por cobro (con idempotencia por orden) ───────
          Antes se creaba uno a nivel sesión Y otro por cada orden con el
-         mismo dinero: el cliente aparecía pagando el doble de lo que
-         consumió. Pablo lo vio en el historial ("pagos de 180 y 1300
-         pesos... pareciera que pagaron el doble de lo que consumieron").
+         mismo dinero, y además al cobrar en efectivo/tarjeta sin entregar
+         nunca se escribía Order.paidAt, así que volver a pulsar "Cobrar"
+         creaba otro Payment COMPLETED por las mismas órdenes (hasta 8×).
 
-         Ahora el cobro se cuelga de CADA ORDEN (un Payment por orden, por
-         su monto real), y la sesión suma de sus órdenes. Así la columna
-         PAGO del panel de Órdenes sigue sabiendo con qué se cobró, y el
-         historial del cliente no ve el dinero dos veces.
-
-         Lo que quedó de un pago mayor que el consumo (a cuenta, o por el
-         alojamiento) se registra aparte, sin orden asociada. */
+         Ahora:
+           1. Solo se cobran órdenes en unpaidOrders (que ya excluye
+              órdenes con paidAt o con Payment COMPLETED cubriendo total).
+           2. Se verifica dentro de la transacción que cada orden no tenga
+              ya pagos COMPLETED cubriendo order.total.
+           3. TODA orden cubierta por el cobro (contado, tarjeta,
+              transferencia o a cuenta) recibe paidAt = now.
+           4. Cuando totalOwed === 0 (sesión ya cobrada que solo esperaba
+              entrega), no se crean pagos sobrantes ni cargos extra. */
       const pagosCreados: Array<{ id: string; amount: number; method: string }> = [];
+      const metodoPagoPrincipal = paymentInputs[0]?.method ?? "CASH";
+      const metodoPagoReal =
+        paymentInputs.find((p) => p.method !== "ON_ACCOUNT")?.method ?? metodoPagoPrincipal;
+      const ahora = new Date();
 
-      /* 1. Un pago por orden, por su total, con el primer método que
-            cubra ese monto (el caso normal es un solo método). */
-      let restanteAMarcar = paymentInputs.reduce((s, p) => s + Math.round(p.amount * 100), 0);
-      for (const order of unpaidOrders) {
-        const montoOrden = order.total;
-        if (montoOrden <= 0) continue;
-
-        const cubierto = Math.min(montoOrden, restanteAMarcar);
-        restanteAMarcar -= cubierto;
-
-        const creado = await tx.payment.create({
-          data: {
-            orderId: order.id,
-            serviceSessionId: sessionId,
-            customerId: session.customerId,
-            amount: montoOrden,
-            method: paymentInputs[0]?.method ?? "CASH",
-            status: "COMPLETED",
-            paidAt: new Date(),
-          },
+      /* Normalizar paidAt en órdenes que ya tenían Payment COMPLETED */
+      for (const order of ordenesParaNormalizarPaidAt) {
+        await tx.order.update({
+          where: { id: order.id },
+          data: { paidAt: ahora },
         });
-        pagosCreados.push({ id: creado.id, amount: montoOrden, method: creado.method });
       }
 
-      /* 2. Lo que sobró del pago (a cuenta, o cubriendo el alojamiento)
-            va como pago de la cuenta, sin orden. */
-      const marcadoPorOrdenes = pagosCreados.reduce((s, p) => s + p.amount, 0);
-      const sobrante = totalPaid - marcadoPorOrdenes;
+      /* 1. Un pago por orden, cubriendo con dinero real primero (si lo hay)
+            y el resto a cuenta (ON_ACCOUNT) cuando hay pago mixto.
+            Si una orden de $200 se paga $100 CASH + $100 ON_ACCOUNT, se
+            crean 2 Payment: $100 CASH (entra a caja) y $100 ON_ACCOUNT
+            (deuda), para que la caja no infle $100 inexistentes y el libro
+            sí registre los $100 de CHARGE. */
+      const pagosRealesCola = paymentInputs
+        .filter((p) => p.method !== "ON_ACCOUNT" && p.amount > 0)
+        .map((p) => ({ method: p.method, restante: Math.round(p.amount * 100) }));
+      // Capar el dinero real total al totalOwed para no crear sobrantes fantasma
+      let restanteRealAplicable = Math.min(totalPaid, totalOwed);
+      const ordenesCobradasAhora: Array<(typeof unpaidOrders)[number]> = [];
+
+      for (const order of unpaidOrders) {
+        const montoOrden = order.total;
+        if (montoOrden <= 0) {
+          ordenesCobradasAhora.push(order);
+          continue;
+        }
+
+        // Doble candado de idempotencia dentro de la transacción
+        const pagosOrdenExistentes = await tx.payment.aggregate({
+          where: { orderId: order.id, status: "COMPLETED" },
+          _sum: { amount: true },
+        });
+        if ((pagosOrdenExistentes._sum.amount ?? 0) >= montoOrden) {
+          await tx.order.update({
+            where: { id: order.id },
+            data: { paidAt: ahora },
+          });
+          continue;
+        }
+
+        let faltaOrden = montoOrden;
+
+        // Consumir primero pagos reales (CASH / CARD / TRANSFER)
+        for (const pr of pagosRealesCola) {
+          if (faltaOrden <= 0 || restanteRealAplicable <= 0) break;
+          if (pr.restante <= 0) continue;
+          const asignar = Math.min(faltaOrden, pr.restante, restanteRealAplicable);
+          if (asignar <= 0) continue;
+
+          const creado = await tx.payment.create({
+            data: {
+              orderId: order.id,
+              serviceSessionId: sessionId,
+              customerId: session.customerId,
+              amount: asignar,
+              method: pr.method,
+              status: "COMPLETED",
+              paidAt: ahora,
+            },
+          });
+          pagosCreados.push({ id: creado.id, amount: asignar, method: creado.method });
+          pr.restante -= asignar;
+          restanteRealAplicable -= asignar;
+          faltaOrden -= asignar;
+        }
+
+        // Lo que no se cubrió con dinero real se registra ON_ACCOUNT
+        if (faltaOrden > 0) {
+          const creado = await tx.payment.create({
+            data: {
+              orderId: order.id,
+              serviceSessionId: sessionId,
+              customerId: session.customerId,
+              amount: faltaOrden,
+              method: "ON_ACCOUNT",
+              status: "COMPLETED",
+              paidAt: ahora,
+            },
+          });
+          pagosCreados.push({ id: creado.id, amount: faltaOrden, method: creado.method });
+        }
+
+        ordenesCobradasAhora.push(order);
+      }
+
+      /* 2. Lo que sobró del pago REAL (ej. cubriendo servicios o alojamiento)
+            va como pago de la cuenta, sin orden — pero NUNCA excediendo
+            lo realmente pendiente (totalOwed), para evitar crear pagos
+            fantasma cuando el frontend reenvía el total en una sesión ya
+            cobrada que seguía abierta esperando entrega. */
+      const marcadoPorOrdenes = pagosCreados
+        .filter((p) => p.method !== "ON_ACCOUNT")
+        .reduce((s, p) => s + p.amount, 0);
+      const pagoRealAplicable = Math.min(totalPaid, totalOwed);
+      const sobrante = pagoRealAplicable - marcadoPorOrdenes;
       if (sobrante > 0) {
         const creado = await tx.payment.create({
           data: {
             serviceSessionId: sessionId,
             customerId: session.customerId,
             amount: sobrante,
-            method: paymentInputs[0]?.method ?? "CASH",
+            method: metodoPagoReal,
             status: "COMPLETED",
-            paidAt: new Date(),
+            paidAt: ahora,
           },
         });
         pagosCreados.push({ id: creado.id, amount: sobrante, method: creado.method });
       }
 
-      const balance = totalOwed - totalPaid - totalAlaCuenta;
+      /* 3. Marcar paidAt en TODA orden cubierta por este cobro — FUERA del
+            if de ON_ACCOUNT. Antes estaba dentro de `if (customerId && deuda > 0)`,
+            así que las órdenes cobradas en efectivo/tarjeta quedaban con
+            paidAt = NULL y se volvían a cobrar si la sesión seguía OPEN. */
+      for (const order of ordenesCobradasAhora) {
+        await tx.order.update({
+          where: { id: order.id },
+          data: { paidAt: ahora },
+        });
+        await tx.orderStatusEvent.create({
+          data: {
+            orderId: order.id,
+            fromStatus: order.status,
+            toStatus: order.status, // la cocina no se mueve
+            actorName: quien,
+            reason: "Cobro registrado",
+          },
+        });
+      }
 
-      /* El libro del cliente recibe un cargo cuando queda algo a deber:
-         lo que se pagó a cuenta MÁS lo que quedó sin cubrir. Antes solo
-         miraba el balance, y como el pago a cuenta ya lo dejaba en cero,
-         nunca se anotaba nada: el cliente comía gratis y su cuenta
-         seguía diciendo que no debía. */
-      const deuda = totalAlaCuenta + (balance > 0 ? balance : 0);
+      /* 4. Cargo al libro del cliente: calcular la deuda SIEMPRE contra
+            las órdenes/servicios REALES sin pagar (totalOwed), nunca
+            confiar en `totalAlaCuenta` del body cuando `totalOwed === 0`.
+            Además verificar dentro de la transacción que el total de
+            CHARGE para esta sesión no exceda su consumo real a crédito. */
+      const aCuentaEfectivo =
+        totalOwed > 0
+          ? Math.min(totalAlaCuenta, Math.max(0, totalOwed - pagoRealAplicable))
+          : 0;
+      const balance = Math.max(0, totalOwed - pagoRealAplicable - aCuentaEfectivo);
+      const deudaCalculada = aCuentaEfectivo + balance;
+
+      let deuda = 0;
+      if (session.customerId && deudaCalculada > 0 && totalOwed > 0) {
+        /* Techo absoluto de cargos a cuenta para esta sesión:
+           consumo total no cancelado + servicios + alojamiento cobrado ahora
+           menos lo efectivamente cobrado con dinero real en esta sesión. */
+        const consumoTotalSesion = ordersNoCanceladas.reduce((s, o) => s + o.total, 0);
+        const pagadoRealOrdenes = ordersNoCanceladas.reduce(
+          (s, o) =>
+            s +
+            o.payments
+              .filter((p) => p.method !== "ON_ACCOUNT")
+              .reduce((ps, p) => ps + p.amount, 0),
+          0
+        );
+        const pagadoRealAhora = pagosCreados
+          .filter((p) => p.method !== "ON_ACCOUNT")
+          .reduce((s, p) => s + p.amount, 0);
+        const maximoCargableSesion = Math.max(
+          0,
+          consumoTotalSesion +
+            totalServiciosBruto +
+            saldoAlojamiento -
+            (pagadoRealOrdenes + yaPagadoNivelSesion + pagadoRealAhora)
+        );
+        const faltantePorCargar = Math.max(0, maximoCargableSesion - yaCargadoEnLibro);
+        deuda = Math.min(deudaCalculada, faltantePorCargar);
+      }
 
       if (session.customerId && deuda > 0) {
         await tx.customerLedgerEntry.create({
@@ -270,29 +458,6 @@ export async function PUT(req: NextRequest, { params }: Params) {
             note: `Saldo de sesión: ${session.label}`,
           },
         });
-
-        /* ── EL CAMBIO DE FONDO ───────────────────────────────────────────
-           Antes aquí se hacía `status: "PAID"`, que PISABA el carril de la
-           cocina con el del dinero: una orden READY se volvía PAID y se
-           perdía el hecho de que estaba lista.
-           Ahora el pago se anota en su propio campo (paidAt) y el estado de
-           preparación se queda como está. Los dos carriles avanzan por
-           separado, como en la tabla de Órdenes. */
-        for (const order of unpaidOrders) {
-          await tx.order.update({
-            where: { id: order.id },
-            data: { paidAt: new Date() },
-          });
-          await tx.orderStatusEvent.create({
-            data: {
-              orderId: order.id,
-              fromStatus: order.status,
-              toStatus: order.status, // la cocina no se mueve
-              actorName: quien,
-              reason: "Cobro registrado",
-            },
-          });
-        }
       }
 
       /* ── Si falta entregar: se cobra, pero la cuenta NO se cierra ────

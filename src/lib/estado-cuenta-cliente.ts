@@ -106,12 +106,59 @@ export type EstadoCuenta = {
   visitas: number;
 };
 
-function precioRenglon(it: {
-  quantity: number;
-  unitPrice: number;
-  modifiers: { priceDelta: number }[];
-}): number {
-  const extras = it.modifiers.reduce((s, m) => s + (m.priceDelta || 0), 0);
+/**
+ * Determina si `OrderItem.unitPrice` ya trae sumado `priceDelta` en una orden.
+ * En órdenes MOSTRADOR y ONLINE (creadas por `calcularCarrito()`), `unitPrice`
+ * ya incluye modificadores; además validamos contra `Order.total` (igual que
+ * `dashboard-reportes.ts`) para no cobrar doble los extras en el estado de cuenta.
+ */
+function unitPriceYaIncluyeMods(orden: {
+  source?: string | null;
+  total: number;
+  orderItems: Array<{
+    quantity: number;
+    unitPrice: number;
+    modifiers: { priceDelta: number }[];
+  }>;
+}): boolean {
+  if (orden.source === "MOSTRADOR" || orden.source === "ONLINE") {
+    return true;
+  }
+  const sumaSoloBase = orden.orderItems.reduce(
+    (acc, it) => acc + it.unitPrice * it.quantity,
+    0
+  );
+  const sumaConMods = orden.orderItems.reduce((acc, it) => {
+    const extras = it.modifiers.reduce((s, m) => s + (m.priceDelta || 0), 0);
+    return acc + (it.unitPrice + extras) * it.quantity;
+  }, 0);
+  return sumaSoloBase === orden.total && sumaSoloBase !== sumaConMods;
+}
+
+function precioUnitarioRenglon(
+  it: {
+    unitPrice: number;
+    modifiers: { priceDelta: number }[];
+  },
+  yaIncluyeMods: boolean
+): number {
+  const extras = yaIncluyeMods
+    ? 0
+    : it.modifiers.reduce((s, m) => s + (m.priceDelta || 0), 0);
+  return (it.unitPrice + extras) / 100;
+}
+
+function precioRenglon(
+  it: {
+    quantity: number;
+    unitPrice: number;
+    modifiers: { priceDelta: number }[];
+  },
+  yaIncluyeMods: boolean
+): number {
+  const extras = yaIncluyeMods
+    ? 0
+    : it.modifiers.reduce((s, m) => s + (m.priceDelta || 0), 0);
   return (it.quantity * (it.unitPrice + extras)) / 100;
 }
 
@@ -157,6 +204,8 @@ export async function estadoCuentaCliente(customerId: string): Promise<EstadoCue
             where: { status: { not: "CANCELLED" } },
             select: {
               id: true,
+              source: true,
+              total: true,
               createdAt: true,
               ubicacion: { select: { clave: true } },
               orderItems: {
@@ -233,6 +282,7 @@ export async function estadoCuentaCliente(customerId: string): Promise<EstadoCue
   for (const s of cliente.sessions) {
     for (const o of s.orders) {
       const area = ETIQUETA_AREA[o.ubicacion?.clave ?? "restaurante"] ?? "Restaurante";
+      const incluyeMods = unitPriceYaIncluyeMods(o);
       for (const it of o.orderItems) {
         agregarCargo({
           fecha: o.createdAt,
@@ -241,9 +291,8 @@ export async function estadoCuentaCliente(customerId: string): Promise<EstadoCue
           cantidad: it.quantity,
           variante: it.variant?.name ?? null,
           modificadores: it.modifiers.map((m) => m.modifierName),
-          precioUnitario:
-            (it.unitPrice + it.modifiers.reduce((x, m) => x + (m.priceDelta || 0), 0)) / 100,
-          total: precioRenglon(it),
+          precioUnitario: precioUnitarioRenglon(it, incluyeMods),
+          total: precioRenglon(it, incluyeMods),
           pagos: o.payments,
         });
       }
@@ -300,6 +349,8 @@ export async function estadoCuentaCliente(customerId: string): Promise<EstadoCue
     },
     select: {
       id: true,
+      source: true,
+      total: true,
       createdAt: true,
       ubicacion: { select: { clave: true } },
       orderItems: {
@@ -325,6 +376,7 @@ export async function estadoCuentaCliente(customerId: string): Promise<EstadoCue
     idsContados.add(o.id);
 
     const area = ETIQUETA_AREA[o.ubicacion?.clave ?? "restaurante"] ?? "Restaurante";
+    const incluyeMods = unitPriceYaIncluyeMods(o);
     for (const it of o.orderItems) {
       agregarCargo({
         fecha: o.createdAt,
@@ -333,9 +385,8 @@ export async function estadoCuentaCliente(customerId: string): Promise<EstadoCue
         cantidad: it.quantity,
         variante: it.variant?.name ?? null,
         modificadores: it.modifiers.map((m) => m.modifierName),
-        precioUnitario:
-          (it.unitPrice + it.modifiers.reduce((x, m) => x + (m.priceDelta || 0), 0)) / 100,
-        total: precioRenglon(it),
+        precioUnitario: precioUnitarioRenglon(it, incluyeMods),
+        total: precioRenglon(it, incluyeMods),
         pagos: o.payments,
       });
     }
