@@ -232,9 +232,14 @@ export default function CustomerDetailPage() {
     /* El MOTIVO del descuento va en pesos o por ciento según el tipo; el
        backend lo recibe en centavos cuando es monto. */
     const valor = parseInt(descuentoValorTexto, 10) || 0;
+    const idempotencyKey =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `srv-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     const cuerpo: Record<string, unknown> = {
       itemId: servicioDirectoId,
       cantidad: cantidadDirecta,
+      idempotencyKey,
     };
     if (descuentoTipo !== '' && valor > 0) {
       cuerpo.descuentoTipo = descuentoTipo;
@@ -549,22 +554,62 @@ export default function CustomerDetailPage() {
       setPayError('Ingresa el PIN de supervisor para registrar un pago hecho por otra persona');
       return;
     }
+
+    const saldoActual = customer.balance ?? 0;
+    let confirmarExcedente = false;
+    if (saldoActual <= 0) {
+      const ok = window.confirm(
+        `Este cliente no tiene deuda pendiente (saldo actual: ${formatPrice(saldoActual)}).\n\n` +
+        `¿Seguro que deseas registrar un abono de ${formatPrice(amount)}? Quedará como saldo a favor.`
+      );
+      if (!ok) return;
+      confirmarExcedente = true;
+    } else if (amount > saldoActual + 0.005) {
+      const aFavor = amount - saldoActual;
+      const ok = window.confirm(
+        `El abono (${formatPrice(amount)}) excede el saldo pendiente (${formatPrice(saldoActual)}) ` +
+        `y dejará ${formatPrice(aFavor)} a favor del cliente.\n\n¿Confirmar?`
+      );
+      if (!ok) return;
+      confirmarExcedente = true;
+    }
+
+    const idempotencyKey =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `pay-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
     setPaying(true);
     setPayError(null);
     setPaySuccess(false);
     try {
-      const res = await fetch(`/api/admin/restaurant/customers/${customerId}/payments`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          amount,
-          method: payMethod,
-          note: payNote.trim() || null,
-          ...(paidByCustomerId ? { paidByCustomerId } : {}),
-          ...(!paidByCustomerId && paidByName.trim() ? { paidByName: paidByName.trim() } : {}),
-          ...(pagaOtro ? { supervisorPin: paySupervisorPin.trim() } : {}),
-        }),
-      });
+      const enviarPago = (confirmado: boolean) =>
+        fetch(`/api/admin/restaurant/customers/${customerId}/payments`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            amount,
+            method: payMethod,
+            note: payNote.trim() || null,
+            idempotencyKey,
+            ...(confirmado ? { confirmarExcedente: true } : {}),
+            ...(paidByCustomerId ? { paidByCustomerId } : {}),
+            ...(!paidByCustomerId && paidByName.trim() ? { paidByName: paidByName.trim() } : {}),
+            ...(pagaOtro ? { supervisorPin: paySupervisorPin.trim() } : {}),
+          }),
+        });
+
+      let res = await enviarPago(confirmarExcedente);
+      if (res.status === 409) {
+        const d = await res.json().catch(() => ({}));
+        if (d?.requiereConfirmacionExcedente) {
+          const ok = window.confirm(`${d.error}\n\n¿Deseas continuar de todos modos?`);
+          if (!ok) return;
+          res = await enviarPago(true);
+        } else {
+          throw new Error(d.error || 'Error al registrar pago');
+        }
+      }
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
         throw new Error(d.error || 'Error al registrar pago');

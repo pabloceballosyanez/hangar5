@@ -9,6 +9,16 @@ import { repartirCancelacion, type RepartoCancelacion } from "@/lib/cancelacion"
 
 export const dynamic = "force-dynamic";
 
+class OrderStatusError extends Error {
+  status: number;
+  extra?: Record<string, unknown>;
+  constructor(message: string, status: number, extra?: Record<string, unknown>) {
+    super(message);
+    this.status = status;
+    this.extra = extra;
+  }
+}
+
 /**
  * ¿La clave que escribieron autoriza una cancelación?
  *
@@ -72,40 +82,8 @@ export async function PUT(
 
     const { status: newStatus, paymentMethod, supervisorPin, reason } = parsed.data;
 
-    const order = await prisma.order.findUnique({ where: { id: orderId } });
-    if (!order) {
-      return NextResponse.json({ error: "Orden no encontrada" }, { status: 404 });
-    }
-
-    const currentStatus = order.status as OrderStatus;
-    const allowed = TRANSITIONS[currentStatus];
-
-    if (!allowed.includes(newStatus)) {
-      return NextResponse.json(
-        {
-          error: `Transición inválida: ${currentStatus} → ${newStatus}`,
-          allowedTransitions: allowed,
-        },
-        { status: 409 }
-      );
-    }
-
-    /* 🔒 Cancelar una orden pide la autorización de alguien que manda.
-       Antes se comparaba contra ADMIN_PASSWORD, la contraseña maestra
-       completa: el campo decía "PIN de supervisor", así que el gerente
-       tecleaba sus 4 dígitos y no pasaba nada.
-
-       Ahora vale cualquiera de las dos:
-         · la contraseña maestra (el dueño)
-         · el PIN de un SUPER_ADMIN o GERENTE (Cheny)
-       Y se revisa contra el hash, no en claro. */
-    /* Qué se cancela de verdad.
-       Cancelar la orden entera cuando ya se entregaron platillos hace que
-       el sistema diga "no se cobra" sobre comida que el cliente ya se
-       comió. Aquí se reparte: lo pendiente se cancela, lo servido se
-       queda y se cobra. */
-    let reparto: RepartoCancelacion | null = null;
-
+    /* Autorización de cancelación (PBKDF2 fuera de la transacción para no
+       retener el lock de SQLite mientras se verifica el hash del PIN). */
     if (newStatus === "CANCELLED") {
       const autorizado = await autorizarCancelacion(supervisorPin);
       if (!autorizado) {
@@ -114,80 +92,91 @@ export async function PUT(
           { status: 403 }
         );
       }
-
-      const items = await prisma.orderItem.findMany({
-        where: { orderId },
-        select: { id: true, status: true, quantity: true, unitPrice: true },
-      });
-      reparto = repartirCancelacion(items);
-
-      /* Si no hay nada entregado, se cancela todo como siempre. Si hay
-         algo servido, abajo se decide el estado final. */
     }
 
-    // 🔒 Validate IN_KITCHEN → READY: all items must be READY/SERVED/CANCELLED
-    if (currentStatus === "IN_KITCHEN" && newStatus === "READY") {
-      const items = await prisma.orderItem.findMany({
-        where: { orderId },
-        select: { id: true, status: true },
-      });
-      const pendingItems = items.filter(
-        (i) => i.status !== "READY" && i.status !== "SERVED" && i.status !== "CANCELLED"
-      );
-      if (pendingItems.length > 0) {
-        return NextResponse.json(
-          {
-            error: `No se puede forzar a READY: ${pendingItems.length} ítem(s) aún no están listos`,
-            pendingItems: pendingItems.map((i) => i.id),
-          },
-          { status: 409 }
-        );
+    /* Toda lectura de estado, validación de TRANSITIONS, validación de crédito
+       y el cambio de estado viven DENTRO de la transacción con un updateMany
+       atómico filtrado por el estado actual (count === 1). Dos peticiones
+       simultáneas (p. ej. SERVED → PAID con ON_ACCOUNT) nunca pueden pasar
+       ambas: la segunda obtiene count === 0 → 409 sin crear doble CHARGE/Payment. */
+    const result = await prisma.$transaction(async (tx) => {
+      const order = await tx.order.findUnique({ where: { id: orderId } });
+      if (!order) {
+        throw new OrderStatusError("Orden no encontrada", 404);
       }
-    }
 
-    // Pre-validate ON_ACCOUNT: must have a customer with credit (before transaction)
-    if (newStatus === "PAID" && paymentMethod === "ON_ACCOUNT") {
-      const sessionWithCustomer = await prisma.serviceSession.findUnique({
-        where: { id: order.serviceSessionId ?? "" },
-        select: { customerId: true, customer: { select: { id: true, name: true, hasCredit: true, creditLimit: true } } },
-      });
-      if (!sessionWithCustomer?.customerId) {
-        return NextResponse.json(
-          { error: "No hay cliente asociado para cargo a cuenta" },
-          { status: 400 }
+      const currentStatus = order.status as OrderStatus;
+      const allowed = TRANSITIONS[currentStatus];
+
+      if (!allowed.includes(newStatus)) {
+        throw new OrderStatusError(
+          `Transición inválida: ${currentStatus} → ${newStatus}`,
+          409,
+          { allowedTransitions: allowed }
         );
       }
-      if (!sessionWithCustomer.customer?.hasCredit) {
-        return NextResponse.json(
-          { error: "El cliente no tiene crédito habilitado" },
-          { status: 400 }
-        );
-      }
-      // Validar límite de crédito (si está definido)
-      const creditLimit = sessionWithCustomer.customer.creditLimit;
-      if (creditLimit != null) {
-        const ledgerSum = await prisma.customerLedgerEntry.aggregate({
-          where: { customerId: sessionWithCustomer.customerId },
-          _sum: { amount: true },
+
+      let reparto: RepartoCancelacion | null = null;
+      if (newStatus === "CANCELLED") {
+        const items = await tx.orderItem.findMany({
+          where: { orderId },
+          select: { id: true, status: true, quantity: true, unitPrice: true },
         });
-        const currentBalance = ledgerSum._sum.amount || 0;
-        if (currentBalance + order.total > creditLimit) {
-          return NextResponse.json(
-            {
-              error: `Límite de crédito excedido (saldo actual: $${(currentBalance / 100).toFixed(2)}, límite: $${(creditLimit / 100).toFixed(2)})`,
-            },
-            { status: 400 }
+        reparto = repartirCancelacion(items);
+      }
+
+      // 🔒 Validate IN_KITCHEN → READY: all items must be READY/SERVED/CANCELLED
+      if (currentStatus === "IN_KITCHEN" && newStatus === "READY") {
+        const items = await tx.orderItem.findMany({
+          where: { orderId },
+          select: { id: true, status: true },
+        });
+        const pendingItems = items.filter(
+          (i) => i.status !== "READY" && i.status !== "SERVED" && i.status !== "CANCELLED"
+        );
+        if (pendingItems.length > 0) {
+          throw new OrderStatusError(
+            `No se puede forzar a READY: ${pendingItems.length} ítem(s) aún no están listos`,
+            409,
+            { pendingItems: pendingItems.map((i) => i.id) }
           );
         }
       }
-    }
 
-    const result = await prisma.$transaction(async (tx) => {
-      /* Cancelación parcial.
-         Se cancelan los ítems pendientes y los servidos se quedan. El
-         estado de la orden depende de qué sobreviva:
-           · nada cobrable  → CANCELLED (como siempre)
-           · algo cobrable  → SERVED, porque ya se entregó y falta cobrar */
+      // Validate ON_ACCOUNT inside the transaction: must have customer with credit & within limit
+      if (newStatus === "PAID" && paymentMethod === "ON_ACCOUNT") {
+        const sessionWithCustomer = await tx.serviceSession.findUnique({
+          where: { id: order.serviceSessionId ?? "" },
+          select: {
+            customerId: true,
+            customer: { select: { id: true, name: true, hasCredit: true, creditLimit: true } },
+          },
+        });
+        if (!sessionWithCustomer?.customerId) {
+          throw new OrderStatusError("No hay cliente asociado para cargo a cuenta", 400);
+        }
+        if (!sessionWithCustomer.customer?.hasCredit) {
+          throw new OrderStatusError("El cliente no tiene crédito habilitado", 400);
+        }
+        const creditLimit = sessionWithCustomer.customer.creditLimit;
+        if (creditLimit != null) {
+          const ledgerSum = await tx.customerLedgerEntry.aggregate({
+            where: { customerId: sessionWithCustomer.customerId },
+            _sum: { amount: true },
+          });
+          const currentBalance = ledgerSum._sum.amount || 0;
+          if (currentBalance + order.total > creditLimit) {
+            throw new OrderStatusError(
+              `Límite de crédito excedido (saldo actual: $${(currentBalance / 100).toFixed(2)}, límite: $${(creditLimit / 100).toFixed(2)})`,
+              400
+            );
+          }
+        }
+      }
+
+      /* Cancelación parcial:
+         · nada cobrable  → CANCELLED
+         · algo cobrable  → SERVED, porque ya se entregó y falta cobrar */
       const estadoFinal =
         newStatus === "CANCELLED" && reparto && !reparto.todoCancelado
           ? "SERVED"
@@ -200,35 +189,10 @@ export async function PUT(
         });
       }
 
-      /* ── ENTREGAR es el final del carril de cocina ───────────────────
-         Se anota la fecha en su propio campo. El pago vive aparte, en
-         paidAt. Antes entregar movía status a SERVED y eso obrigaba a
-         cobrar después; ahora una orden puede estar entregada y sin
-         cobrar, o cobrada y sin entregar, sin trabarse. */
-      if (newStatus === "SERVED") {
-        await tx.order.update({
-          where: { id: orderId },
-          data: { entregadoAt: new Date() },
-        });
-      }
-
-      /* Recalcular el total cuando se cancela algo.
-         Antes el total se quedaba congelado: cancelar una pizza de $280
-         dejaba ese dinero en la cuenta aunque la pizza ya no se sirviera.
-         El cliente pagaba lo que no consumió.
-
-         Todos los montos van en CENTAVOS (unitPrice, subtotal, tax,
-         total) y el precio ya INCLUYE IVA: el impuesto se desglosa del
-         subtotal, no se suma encima. Es la misma regla que
-         calcular-carrito.ts, la fuente de verdad de las órdenes nuevas. */
+      /* Recalcular el total cuando se cancela algo. */
       let nuevoTotal: number | undefined;
       let nuevoSubtotal: number | undefined;
 
-      /* Solo recalcular Order.total si REALMENTE se canceló al menos un
-         renglón. Si todos los ítems ya estaban READY/SERVED y no se canceló
-         nada, no tocar Order.total (evita pisar extras ya cobrables).
-         Y al recalcular, sumar los priceDelta de los modificadores salvo
-         en órdenes MOSTRADOR/ONLINE donde unitPrice ya los incluye. */
       if (newStatus === "CANCELLED" && reparto && reparto.seCancelan.length > 0) {
         const vivos = await tx.orderItem.findMany({
           where: { orderId, status: { not: "CANCELLED" } },
@@ -246,6 +210,28 @@ export async function PUT(
           return s + (i.unitPrice + extras) * i.quantity;
         }, 0);
         nuevoTotal = nuevoSubtotal;
+      }
+
+      /* 🔒 Transición ATÓMICA con updateMany condicionado al estado actual.
+         Si otro request simultáneo ya movió el status, count === 0 → 409
+         y no se crea ningún Payment ni CustomerLedgerEntry duplicado. */
+      const ahora = new Date();
+      const reclamo = await tx.order.updateMany({
+        where: { id: orderId, status: currentStatus },
+        data: {
+          status: estadoFinal,
+          ...(newStatus === "SERVED" ? { entregadoAt: ahora } : {}),
+          ...(nuevoTotal !== undefined ? { total: nuevoTotal } : {}),
+          ...(nuevoSubtotal !== undefined ? { subtotal: nuevoSubtotal } : {}),
+          ...(newStatus === "PAID" && !order.paidAt ? { paidAt: ahora } : {}),
+        },
+      });
+
+      if (reclamo.count === 0) {
+        throw new OrderStatusError(
+          `La orden ya cambió de estado antes de completar ${currentStatus} → ${newStatus}`,
+          409
+        );
       }
 
       const statusEvent = await tx.orderStatusEvent.create({
@@ -269,14 +255,8 @@ export async function PUT(
         },
       });
 
-      const updated = await tx.order.update({
+      const updated = await tx.order.findUniqueOrThrow({
         where: { id: orderId },
-        data: {
-          status: estadoFinal,
-          ...(nuevoTotal !== undefined ? { total: nuevoTotal } : {}),
-          ...(nuevoSubtotal !== undefined ? { subtotal: nuevoSubtotal } : {}),
-          ...(newStatus === "PAID" && !order.paidAt ? { paidAt: new Date() } : {}),
-        },
         include: {
           orderItems: true,
           payments: true,
@@ -287,15 +267,6 @@ export async function PUT(
 
       // When PAID: create payment only if paymentMethod is specified
       if (newStatus === "PAID" && paymentMethod) {
-        /* Saldar una deuda de crédito.
-           Cuando el pedido se cargó a la cuenta del huésped quedó un
-           pago PENDING con método ON_ACCOUNT, y un cargo en su ledger.
-           Al venir a pagarlo hay que hacer DOS cosas, no una:
-             · cerrar ese pago pendiente con el método real (efectivo,
-               tarjeta…), para que el reporte sepa cómo entró el dinero
-             · registrar un ABONO en el ledger, para que su saldo baje
-           Antes solo se creaba un pago nuevo y la deuda seguía viva:
-           el huésped aparecía debiendo algo que ya había pagado. */
         const pending = updated.payments.find((p) => p.status === "PENDING");
         const saldandoCredito = pending?.method === "ON_ACCOUNT";
 
@@ -339,10 +310,12 @@ export async function PUT(
               where: { id: pending.id },
               data: {
                 status: "COMPLETED",
-                paidAt: new Date(),
-                // Si se está saldando un crédito, se guarda cómo entró
-                // el dinero de verdad; si no, se respeta el método.
-                method: saldandoCredito ? paymentMethod : pending.method === "MP" ? paymentMethod : pending.method,
+                paidAt: ahora,
+                method: saldandoCredito
+                  ? paymentMethod
+                  : pending.method === "MP"
+                    ? paymentMethod
+                    : pending.method,
               },
             });
           } else {
@@ -352,7 +325,7 @@ export async function PUT(
                 amount: order.total,
                 method: paymentMethod,
                 status: "COMPLETED",
-                paidAt: new Date(),
+                paidAt: ahora,
                 ...(paymentMethod === "ON_ACCOUNT" && updated.serviceSession?.customerId
                   ? { customerId: updated.serviceSession.customerId }
                   : {}),
@@ -367,43 +340,25 @@ export async function PUT(
             where: { serviceSessionId: updated.serviceSessionId },
             select: { status: true },
           });
-          const allDone = sessionOrders.every(o => o.status === "PAID" || o.status === "CANCELLED");
+          const allDone = sessionOrders.every(
+            (o) => o.status === "PAID" || o.status === "CANCELLED"
+          );
           if (allDone) {
-            const s = await tx.serviceSession.findUnique({
-              where: { id: updated.serviceSessionId },
-              select: { type: true, status: true },
+            await tx.serviceSession.updateMany({
+              where: { id: updated.serviceSessionId, status: "OPEN" },
+              data: { status: "CLOSED", closedAt: ahora },
             });
-            if (s?.status === "OPEN") {
-              await tx.serviceSession.update({
-                where: { id: updated.serviceSessionId },
-                data: { status: "CLOSED", closedAt: new Date() },
-              });
-            }
           }
         }
       }
 
-        /* Entregar cierra la operación. El pago puede ir antes o después,
-           pero servir es un hecho definitivo: la comida llegó.
-
-           Antes esto era al revés: si la orden ya tenía pago, marcarla
-           SERVED la saltaba a PAID y borraba el dato de la entrega. Y si el
-           pago llegaba DESPUÉS de servir, nadie movía el estado: se quedaba
-           en SERVED con su pago COMPLETED y aparecía en "Por cobrar" aunque
-           ya estaba pagada.
-
-           Ahora el estado se queda en SERVED y el pago no lo reescribe. Que
-           la orden esté cobrada se sabe por su Payment, no por el status. */
-        if (newStatus === "SERVED") {
-          const yaPagada = updated.payments?.some(
-            (p) => p.status === "COMPLETED"
-          );
-          if (yaPagada) {
-            // Bitácora: quedó cerrada por las dos vías.
-            await tx.orderStatusEvent.create({
-              data: { orderId, fromStatus: "SERVED", toStatus: "SERVED" },
-            });
-          }
+      if (newStatus === "SERVED") {
+        const yaPagada = updated.payments?.some((p) => p.status === "COMPLETED");
+        if (yaPagada) {
+          await tx.orderStatusEvent.create({
+            data: { orderId, fromStatus: "SERVED", toStatus: "SERVED" },
+          });
+        }
       }
 
       return { order: updated, statusEvent };
@@ -417,6 +372,12 @@ export async function PUT(
 
     return NextResponse.json(result);
   } catch (err) {
+    if (err instanceof OrderStatusError) {
+      return NextResponse.json(
+        { error: err.message, ...(err.extra ?? {}) },
+        { status: err.status }
+      );
+    }
     console.error("[PUT /api/admin/restaurant/orders/[orderId]/status]", err);
     return NextResponse.json({ error: "Error al actualizar estado de la orden" }, { status: 500 });
   }

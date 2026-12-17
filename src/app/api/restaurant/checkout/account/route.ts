@@ -3,6 +3,16 @@ import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
 
+class AccountCheckoutError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const ESTADOS_CARGABLES = ["AWAITING_PAYMENT", "PLACED", "DRAFT"] as const;
+
 /**
  * POST /api/restaurant/checkout/account
  * Body: { orderId: string }
@@ -11,7 +21,7 @@ export const dynamic = "force-dynamic";
  * The order moves to IN_KITCHEN immediately.
  * A CHARGE ledger entry is created for the customer.
  *
- * Requires: customerEmail on the order (used to find/create customer).
+ * Requires: customerEmail on the order (used to find customer with credit).
  */
 export async function POST(req: NextRequest) {
   try {
@@ -22,56 +32,70 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "orderId requerido" }, { status: 400 });
     }
 
-    const order = await prisma.order.findUnique({
-      where: { id: orderId },
-      include: { payments: true, table: true, serviceSession: { include: { table: true } } },
-    });
+    const { qrToken } = await prisma.$transaction(async (tx) => {
+      const order = await tx.order.findUnique({
+        where: { id: orderId },
+        include: {
+          payments: true,
+          table: true,
+          serviceSession: { include: { table: true } },
+        },
+      });
 
-    if (!order) {
-      return NextResponse.json({ error: "Orden no encontrada" }, { status: 404 });
-    }
+      if (!order) {
+        throw new AccountCheckoutError("Orden no encontrada", 404);
+      }
 
-    if (order.status !== "AWAITING_PAYMENT" && order.status !== "PLACED" && order.status !== "DRAFT") {
-      return NextResponse.json({ error: "La orden ya fue procesada" }, { status: 409 });
-    }
+      if (!ESTADOS_CARGABLES.includes(order.status as (typeof ESTADOS_CARGABLES)[number])) {
+        throw new AccountCheckoutError("La orden ya fue procesada", 409);
+      }
 
-    if (!order.customerEmail) {
-      return NextResponse.json(
-        { error: "Se requiere email del cliente para cargar a cuenta" },
-        { status: 400 }
-      );
-    }
+      if (order.paidAt || order.payments.length > 0) {
+        throw new AccountCheckoutError("La orden ya tiene un pago registrado", 409);
+      }
 
-    const qrToken = order.table?.qrToken || order.serviceSession?.table?.qrToken || "t1";
+      if (!order.customerEmail) {
+        throw new AccountCheckoutError(
+          "Se requiere email del cliente para cargar a cuenta",
+          400
+        );
+      }
 
-    await prisma.$transaction(async (tx) => {
-      // Find or create customer
-      let customer = await tx.customer.findUnique({
-        where: { email: order.customerEmail! },
+      const customer = await tx.customer.findUnique({
+        where: { email: order.customerEmail },
       });
 
       if (!customer) {
-        // Customer must already exist (created by admin) — no auto-creation
-        return NextResponse.json(
-          { error: "Cliente no registrado. Contacta al administrador para recibir crédito." },
-          { status: 400 }
+        throw new AccountCheckoutError(
+          "Cliente no registrado. Contacta al administrador para recibir crédito.",
+          400
         );
       }
 
       if (!customer.hasCredit) {
-        return NextResponse.json(
-          { error: "No tienes crédito habilitado. Contacta al administrador." },
-          { status: 403 }
+        throw new AccountCheckoutError(
+          "No tienes crédito habilitado. Contacta al administrador.",
+          403
         );
       }
 
-      // Move order to IN_KITCHEN
+      // Lock atómico: solo una petición concurrente puede pasar la orden a IN_KITCHEN.
+      // Si count === 0, otra petición ya la tomó → abortamos sin crear CHARGE ni Payment.
+      const reclamo = await tx.order.updateMany({
+        where: {
+          id: orderId,
+          status: { in: [...ESTADOS_CARGABLES] },
+          paidAt: null,
+        },
+        data: { status: "IN_KITCHEN" },
+      });
+
+      if (reclamo.count === 0) {
+        throw new AccountCheckoutError("La orden ya fue procesada", 409);
+      }
+
       await tx.orderStatusEvent.create({
         data: { orderId, fromStatus: order.status, toStatus: "IN_KITCHEN" },
-      });
-      await tx.order.update({
-        where: { id: orderId },
-        data: { status: "IN_KITCHEN" },
       });
 
       // Create a CHARGE ledger entry (customer now owes this amount)
@@ -96,6 +120,10 @@ export async function POST(req: NextRequest) {
           note: "Cargado a cuenta del cliente",
         },
       });
+
+      const token =
+        order.table?.qrToken || order.serviceSession?.table?.qrToken || "t1";
+      return { qrToken: token };
     });
 
     return NextResponse.json({
@@ -103,6 +131,9 @@ export async function POST(req: NextRequest) {
       redirectUrl: `/menu/${qrToken}/confirmation?orderId=${orderId}&status=account`,
     });
   } catch (err) {
+    if (err instanceof AccountCheckoutError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
     console.error("[POST /api/restaurant/checkout/account]", err);
     return NextResponse.json(
       { error: "Error al cargar a cuenta" },

@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { autorizarSupervisor, calcularDescuento } from "@/lib/autorizacion";
+import {
+  construirClaveIdempotencia,
+  ejecutarConIdempotencia,
+} from "@/lib/idempotencia";
 
 export const dynamic = "force-dynamic";
 
@@ -41,6 +45,9 @@ const schema = z.object({
   descuentoValor: z.number().int().min(0).optional().nullable(),
   descuentoMotivo: z.string().max(200).optional().nullable(),
   supervisorPin: z.string().optional().nullable(),
+  /** Clave anti-doble-clic / reintento de red (opcional; también acepta header Idempotency-Key). */
+  idempotencyKey: z.string().max(128).optional().nullable(),
+  key: z.string().max(128).optional().nullable(),
 });
 
 export async function POST(
@@ -101,59 +108,86 @@ export async function POST(
       hayDescuento ? d.descuentoValor : null
     );
 
-    /* Se crea en una transacción: el servicio y el cargo al libro van
-       juntos o no va ninguno. Un servicio sin su cargo se cobraría de
-       menos; un cargo sin servicio, se cobraría en el aire. */
-    const creado = await prisma.$transaction(async (tx) => {
-      const servicio = await tx.servicioCuenta.create({
-        data: {
-          customerId: cliente.id,
-          serviceSessionId: null, // sin cuenta de restaurante
-          itemId: item.id,
-          descripcion: item.name,
-          cantidad: d.cantidad,
-          precioUnitario,
-          descuentoTipo: hayDescuento ? d.descuentoTipo : null,
-          descuentoValor: hayDescuento ? d.descuentoValor : null,
-          descuentoMonto: descuento,
-          descuentoMotivo: hayDescuento ? d.descuentoMotivo ?? null : null,
-          descuentoAutorizadoPor: autorizacion.nombre ?? null,
-          descuentoAutorizadoId: autorizacion.staffId ?? null,
-          total,
-          fechaServicio: d.fechaServicio ? new Date(d.fechaServicio) : null,
-          notas: d.notas ?? null,
-        },
-      });
+    const claveExplicita =
+      d.idempotencyKey || d.key || req.headers.get("idempotency-key") || null;
 
-      await tx.customerLedgerEntry.create({
-        data: {
-          customerId: cliente.id,
-          amount: total,
-          type: "CHARGE",
-          note: `${item.name}${d.cantidad > 1 ? ` ×${d.cantidad}` : ""}${
-            descuento > 0 ? ` (descuento $${(descuento / 100).toFixed(0)})` : ""
-          }`,
-        },
-      });
+    const { clave, ttlMs } = construirClaveIdempotencia(
+      `customer-servicio:${customerId}`,
+      claveExplicita,
+      {
+        customerId,
+        itemId: item.id,
+        cantidad: d.cantidad,
+        fechaServicio: d.fechaServicio ?? null,
+        notas: d.notas?.trim() ?? null,
+        descuentoTipo: hayDescuento ? d.descuentoTipo : null,
+        descuentoValor: hayDescuento ? d.descuentoValor : null,
+        descuentoMotivo: hayDescuento ? d.descuentoMotivo?.trim() ?? null : null,
+      }
+    );
 
-      /* Si se aplicó descuento, queda también en el libro como renglón
-         informativo en negativo. No afecta el saldo —es informativo— pero
-         deja rastro de que se otorgó y a quién se le atribuye. */
-      return servicio;
-    });
+    const { respuesta, repetida } = await ejecutarConIdempotencia(
+      clave,
+      ttlMs,
+      async () => {
+        /* Se crea en una transacción: el servicio y el cargo al libro van
+           juntos o no va ninguno. Un servicio sin su cargo se cobraría de
+           menos; un cargo sin servicio, se cobraría en el aire. */
+        const creado = await prisma.$transaction(async (tx) => {
+          const servicio = await tx.servicioCuenta.create({
+            data: {
+              customerId: cliente.id,
+              serviceSessionId: null, // sin cuenta de restaurante
+              itemId: item.id,
+              descripcion: item.name,
+              cantidad: d.cantidad,
+              precioUnitario,
+              descuentoTipo: hayDescuento ? d.descuentoTipo : null,
+              descuentoValor: hayDescuento ? d.descuentoValor : null,
+              descuentoMonto: descuento,
+              descuentoMotivo: hayDescuento ? d.descuentoMotivo ?? null : null,
+              descuentoAutorizadoPor: autorizacion.nombre ?? null,
+              descuentoAutorizadoId: autorizacion.staffId ?? null,
+              total,
+              fechaServicio: d.fechaServicio ? new Date(d.fechaServicio) : null,
+              notas: d.notas ?? null,
+            },
+          });
 
-    return NextResponse.json({
-      ok: true,
-      servicio: {
-        id: creado.id,
-        descripcion: creado.descripcion,
-        cantidad: creado.cantidad,
-        subtotal: subtotal / 100,
-        descuento: descuento / 100,
-        total: total / 100,
-        autorizadoPor: autorizacion.nombre ?? null,
-      },
-    });
+          await tx.customerLedgerEntry.create({
+            data: {
+              customerId: cliente.id,
+              amount: total,
+              type: "CHARGE",
+              note: `${item.name}${d.cantidad > 1 ? ` ×${d.cantidad}` : ""}${
+                descuento > 0 ? ` (descuento $${(descuento / 100).toFixed(0)})` : ""
+              }`,
+            },
+          });
+
+          return servicio;
+        });
+
+        return {
+          status: 200,
+          body: {
+            ok: true,
+            servicio: {
+              id: creado.id,
+              descripcion: creado.descripcion,
+              cantidad: creado.cantidad,
+              subtotal: subtotal / 100,
+              descuento: descuento / 100,
+              total: total / 100,
+              autorizadoPor: autorizacion.nombre ?? null,
+            },
+          },
+        };
+      }
+    );
+
+    const headers: HeadersInit = repetida ? { "X-Idempotent-Replay": "1" } : {};
+    return NextResponse.json(respuesta.body, { status: respuesta.status, headers });
   } catch (err) {
     console.error("[POST customer servicios]", err);
     return NextResponse.json({ error: "No se pudo cargar el servicio" }, { status: 500 });

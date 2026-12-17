@@ -207,6 +207,12 @@ export async function estadoCuentaCliente(customerId: string): Promise<EstadoCue
               source: true,
               total: true,
               createdAt: true,
+              entregadoAt: true,
+              statusEvents: {
+                where: { toStatus: "SERVED" },
+                select: { fromStatus: true, timestamp: true },
+                orderBy: [{ timestamp: "asc" }, { id: "asc" }],
+              },
               ubicacion: { select: { clave: true } },
               orderItems: {
                 where: { status: { not: "CANCELLED" } },
@@ -278,14 +284,28 @@ export async function estadoCuentaCliente(customerId: string): Promise<EstadoCue
     });
   }
 
+  /** Fecha de entrega real de la orden (entregadoAt → evento SERVED → createdAt).
+   *  Pablo: mostrar la hora de entrega porque es cuando el cliente recuerda su consumo. */
+  function fechaEntregaOrden(o: {
+    entregadoAt: Date | null;
+    createdAt: Date;
+    statusEvents: Array<{ fromStatus: string; timestamp: Date }>;
+  }): Date {
+    if (o.entregadoAt) return o.entregadoAt;
+    const ev =
+      o.statusEvents.find((e) => e.fromStatus !== "SERVED") ?? o.statusEvents[0];
+    return ev?.timestamp ?? o.createdAt;
+  }
+
   /* ── 1. Comida de las cuentas (mesa, barra, walk-in) ──────────────── */
   for (const s of cliente.sessions) {
     for (const o of s.orders) {
       const area = ETIQUETA_AREA[o.ubicacion?.clave ?? "restaurante"] ?? "Restaurante";
       const incluyeMods = unitPriceYaIncluyeMods(o);
+      const fechaConsumo = fechaEntregaOrden(o);
       for (const it of o.orderItems) {
         agregarCargo({
-          fecha: o.createdAt,
+          fecha: fechaConsumo,
           area,
           nombre: it.menuItem?.name ?? "Platillo",
           cantidad: it.quantity,
@@ -352,6 +372,12 @@ export async function estadoCuentaCliente(customerId: string): Promise<EstadoCue
       source: true,
       total: true,
       createdAt: true,
+      entregadoAt: true,
+      statusEvents: {
+        where: { toStatus: "SERVED" },
+        select: { fromStatus: true, timestamp: true },
+        orderBy: [{ timestamp: "asc" }, { id: "asc" }],
+      },
       ubicacion: { select: { clave: true } },
       orderItems: {
         where: { status: { not: "CANCELLED" } },
@@ -377,9 +403,10 @@ export async function estadoCuentaCliente(customerId: string): Promise<EstadoCue
 
     const area = ETIQUETA_AREA[o.ubicacion?.clave ?? "restaurante"] ?? "Restaurante";
     const incluyeMods = unitPriceYaIncluyeMods(o);
+    const fechaConsumo = fechaEntregaOrden(o);
     for (const it of o.orderItems) {
       agregarCargo({
-        fecha: o.createdAt,
+        fecha: fechaConsumo,
         area,
         nombre: it.menuItem?.name ?? "Platillo",
         cantidad: it.quantity,
@@ -514,9 +541,10 @@ export async function estadoCuentaCliente(customerId: string): Promise<EstadoCue
     .map(([dia, ms]) => {
       const cargosDia = ms.filter((m) => m.tipo === "CARGO").reduce((s, m) => s + m.total, 0);
       const abonosDia = ms.filter((m) => m.tipo === "ABONO").reduce((s, m) => s + m.total, 0);
-      const pagadoDia = ms
+      const pagadoContadoDia = ms
         .filter((m) => m.tipo === "CARGO" && m.pagado)
-        .reduce((s, m) => s + m.total, 0) + Math.abs(abonosDia);
+        .reduce((s, m) => s + m.total, 0);
+      const pagadoDia = pagadoContadoDia + Math.abs(abonosDia);
 
       return {
         dia,
@@ -525,7 +553,7 @@ export async function estadoCuentaCliente(customerId: string): Promise<EstadoCue
         cargos: Math.round(cargosDia * 100) / 100,
         abonos: Math.round(Math.abs(abonosDia) * 100) / 100,
         pagado: Math.round(pagadoDia * 100) / 100,
-        saldo: Math.round((cargosDia + abonosDia) * 100) / 100,
+        saldo: Math.round((cargosDia - pagadoDia) * 100) / 100,
       };
     });
 

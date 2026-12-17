@@ -111,8 +111,8 @@ export async function PUT(req: NextRequest, { params }: Params) {
               select: { id: true, total: true, customerId: true },
             },
             ledgerEntries: {
-              where: { type: "CHARGE" },
-              select: { id: true, customerId: true, amount: true },
+              where: { type: { in: ["CHARGE", "ADJUSTMENT"] } },
+              select: { id: true, customerId: true, amount: true, type: true },
             },
           },
         });
@@ -185,11 +185,10 @@ export async function PUT(req: NextRequest, { params }: Params) {
           data: { customerId: nuevoCliente.id },
         });
 
-        // 4. Si la sesión YA tenía cargos (CHARGE) en el libro del cliente anterior,
-        //    reversarlos con ADJUSTMENT negativo y moverlos al nuevo cliente (sin duplicar).
-        //    Si no tenía cargos todavía (lo normal en una sesión abierta sin cliente),
-        //    NO creamos CHARGE todavía: el cierre/cobro de la sesión lo hará una sola vez
-        //    con todo el consumo acumulado (órdenes + servicios).
+        // 4. Si la sesión YA tenía saldo neto cargado (CHARGE + ADJUSTMENT) en el libro
+        //    del cliente anterior, reversar SOLO el neto vivo con ADJUSTMENT negativo
+        //    y mover ese neto al nuevo cliente. Así una doble o triple reasignación
+        //    (A → B → C, o A → B → A → C) nunca vuelve a sumar cargos ya reversados.
         let montoReasignadoEnLibro = 0;
         if (current.customerId && current.ledgerEntries.length > 0) {
           const totalCargadoPrevio = current.ledgerEntries
@@ -371,12 +370,12 @@ export async function PUT(req: NextRequest, { params }: Params) {
             where: {
               serviceSessionId: sessionId,
               customerId: session.customerId,
-              type: "CHARGE",
+              type: { in: ["CHARGE", "ADJUSTMENT"] },
             },
             _sum: { amount: true },
           })
         : { _sum: { amount: 0 } };
-      const yaCargadoEnLibro = cargosPreviosLibro._sum.amount ?? 0;
+      const yaCargadoEnLibro = Math.max(0, cargosPreviosLibro._sum.amount ?? 0);
 
       const consumoYaCubierto = ordersNoCanceladas
         .filter((o) => o.paidAt || o.status === "PAID" || yaCubiertaPorPagos(o))
