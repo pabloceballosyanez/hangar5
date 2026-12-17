@@ -34,28 +34,39 @@ export async function POST(req: NextRequest) {
     }
     const dryRun = body?.dryRun === true;
 
-    const pendientes = await prisma.order.findMany({
-      where: { status: "SERVED", entregadoAt: null },
-      select: {
-        id: true,
-        statusEvents: {
-          where: { toStatus: "SERVED" },
-          orderBy: { timestamp: "asc" },
-          select: { timestamp: true, fromStatus: true },
-        },
-      },
-    });
+    /* Los IDs primero (barato), y los eventos POR LOTE: traer los 1,091
+       con sus eventos anidados rebasa el tope de parámetros de SQLite. */
+    const ids = (
+      await prisma.order.findMany({
+        where: { status: "SERVED", entregadoAt: null },
+        select: { id: true },
+      })
+    ).map((o) => o.id);
 
-    const aMarcar = pendientes
-      .map((o) => {
+    const aMarcar: { id: string; entregadoAt: Date }[] = [];
+    const TAM = 300;
+    for (let i = 0; i < ids.length; i += TAM) {
+      const lote = ids.slice(i, i + TAM);
+      const eventos = await prisma.orderStatusEvent.findMany({
+        where: { orderId: { in: lote }, toStatus: "SERVED" },
+        orderBy: { timestamp: "asc" },
+        select: { orderId: true, timestamp: true, fromStatus: true },
+      });
+      const porOrden = new Map<string, { ts: Date; from: string }[]>();
+      for (const e of eventos) {
+        if (!porOrden.has(e.orderId)) porOrden.set(e.orderId, []);
+        porOrden.get(e.orderId)!.push({ ts: e.timestamp, from: e.fromStatus });
+      }
+      for (const id of lote) {
+        const evs = porOrden.get(id);
+        if (!evs || evs.length === 0) continue;
         /* Prioriza un evento que NO venga de SERVED (esa es la entrega
            real; SERVED→SERVED son "cobro registrado"). */
-        const entrega =
-          o.statusEvents.find((e) => e.fromStatus !== "SERVED") ??
-          o.statusEvents[0];
-        return { id: o.id, entregadoAt: entrega?.timestamp ?? null };
-      })
-      .filter((o) => o.entregadoAt !== null);
+        const entrega = evs.find((e) => e.from !== "SERVED") ?? evs[0];
+        aMarcar.push({ id, entregadoAt: entrega.ts });
+      }
+    }
+    const pendientes = ids;
 
     if (dryRun) {
       return NextResponse.json({
