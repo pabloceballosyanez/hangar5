@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
+import { descontarInventarioDeOrden } from "@/lib/descontar-inventario";
 import { getCustomerSession } from "@/lib/auth";
 import type { OrderStatus, OrderSource } from "@/lib/restaurant-types";
 import { ORDER_STATUSES, ORDER_SOURCES } from "@/lib/restaurant-types";
@@ -473,11 +474,19 @@ export async function POST(req: NextRequest) {
 
       // Descontar inventario (solo para órdenes que van directo a cocina, no QR drafts)
       if (source !== "QR") {
-        await deductInventory(tx, itemsWithPrices.map(i => ({
-          menuItemId: i.menuItemId,
-          quantity: i.quantity,
-          modifierIds: i.modifierIds,
-        })));
+        /* ── Descontar inventario (solo órdenes que van directo a cocina,
+           no QR drafts).
+
+           ANTES llamaba a deductInventory(), una función vieja que hacía
+           `Ingredient.currentStock -= cantidad` pero NUNCA tocaba
+           StockAlmacen. Las ventas del restaurante no bajaban el almacén
+           de la cocina — y cada vez que vendía la barra del Despegue (que
+           sí usa la función buena) se recalculaba currentStock como SUMA
+           de almacenes, borrando los descuentos del mesero. 1.125 kg de
+           café perdidos en 23 sobrescrituras; 90 de 143 insumos desfasados.
+
+           AHORA: la misma función que usan el café y los pedidos en línea. */
+        await descontarInventarioDeOrden(tx, created.id);
       }
 
       return tx.order.findUnique({

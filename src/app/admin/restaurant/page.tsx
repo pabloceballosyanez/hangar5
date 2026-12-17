@@ -240,7 +240,7 @@ export default async function RestaurantDashboardPage() {
         {/* Daily sales — desglosado por cómo entró el dinero */}
         <div className="bg-white rounded-xl shadow-sm border border-[var(--color-adp-borde)] p-5">
           <div className="flex items-center justify-between mb-3">
-            <p className="text-sm font-medium text-[var(--color-adp-tinta-2)]">Ventas del día</p>
+            <p className="text-sm font-medium text-[var(--color-adp-tinta-2)]">Cobrado del día</p>
             <span className="w-2 h-2 rounded-full bg-[var(--color-adp-listo)] text-white" />
           </div>
 

@@ -35,6 +35,10 @@ export async function GET(req: NextRequest) {
     const { start, end } = monthRange(monthParam);
 
     // ── Revenue: completed payments in month ──────────────────────────
+    // Nota: no usar `where: { status: { not: "CANCELLED" } }` dentro del
+    // include de `orderItems`: en Prisma 7 + SQLite desactiva el chunking del
+    // `IN (...)` y revienta el límite de 999 parámetros cuando el mes pasa de
+    // ~997 órdenes. Filtramos `oi.status === "CANCELLED"` en memoria.
     const payments = await prisma.payment.findMany({
       where: {
         status: "COMPLETED",
@@ -44,7 +48,6 @@ export async function GET(req: NextRequest) {
         order: {
           include: {
             orderItems: {
-              where: { status: { not: "CANCELLED" } },
               include: {
                 menuItem: {
                   include: { category: { select: { kind: true } } },
@@ -67,6 +70,7 @@ export async function GET(req: NextRequest) {
       if (!p.order) continue;
       taxCollected += p.order.tax;
       for (const oi of p.order.orderItems) {
+        if (oi.status === "CANCELLED") continue;
         const lineRev = oi.quantity * oi.unitPrice;
         if (oi.menuItem.category?.kind === "DRINK") {
           drinksRevenue += lineRev;
@@ -84,6 +88,7 @@ export async function GET(req: NextRequest) {
     for (const p of payments) {
       if (!p.order) continue;
       for (const oi of p.order.orderItems) {
+        if (oi.status === "CANCELLED") continue;
         const prev = processedMenuItems.get(oi.menuItemId) || 0;
         processedMenuItems.set(oi.menuItemId, prev + oi.quantity);
       }

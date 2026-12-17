@@ -1114,7 +1114,7 @@ async function consultarServiciosPeriodo(
   });
 }
 
-const SELECT_ORDEN_COMPLETA = {
+const SELECT_ORDEN_PERIODO = {
   id: true,
   total: true,
   createdAt: true,
@@ -1124,7 +1124,11 @@ const SELECT_ORDEN_COMPLETA = {
     select: { amount: true, method: true },
   },
   orderItems: {
-    where: { status: { not: "CANCELLED" } },
+    // NO filtrar con `where: { status: { not: "CANCELLED" } }` dentro del
+    // select anidado: en Prisma 7 + SQLite, un filtro `not` dentro de una
+    // relación 1:N desactiva el chunking interno del `IN (...)` y revienta el
+    // límite de 999 parámetros de SQLite cuando el periodo supera ~997 órdenes.
+    // Los renglones CANCELLED se filtran en memoria al devolver la consulta.
     select: {
       status: true,
       quantity: true,
@@ -1136,30 +1140,6 @@ const SELECT_ORDEN_COMPLETA = {
           isActive: true,
           basePrice: true,
           category: { select: { name: true } },
-          recipe: {
-            select: {
-              yieldQuantity: true,
-              recipeItems: {
-                select: {
-                  ingredientId: true,
-                  quantity: true,
-                  ingredient: { select: { cost: true } },
-                },
-              },
-              parentRecipe: {
-                select: {
-                  yieldQuantity: true,
-                  recipeItems: {
-                    select: {
-                      ingredientId: true,
-                      quantity: true,
-                      ingredient: { select: { cost: true } },
-                    },
-                  },
-                },
-              },
-            },
-          },
         },
       },
       modifiers: {
@@ -1179,7 +1159,7 @@ const SELECT_ORDEN_COMPLETA = {
   },
 } as const;
 
-type OrdenConRecetas = Awaited<
+type OrdenPeriodo = Awaited<
   ReturnType<typeof consultarOrdenesPeriodo>
 >[number];
 
@@ -1188,14 +1168,79 @@ async function consultarOrdenesPeriodo(
   inicioUtc: Date,
   finUtc: Date
 ) {
-  return prisma.order.findMany({
+  const ordenes = await prisma.order.findMany({
     where: {
       status: { notIn: [...ESTADOS_ORDEN_EXCLUIDOS] },
       createdAt: { gte: inicioUtc, lte: finUtc },
     },
-    select: SELECT_ORDEN_COMPLETA,
+    select: SELECT_ORDEN_PERIODO,
     orderBy: { createdAt: "asc" },
   });
+
+  // Excluir renglones CANCELLED en memoria (equivalente exacto al where
+  // anterior, pero sin romper el chunking de SQLite en Prisma 7).
+  return ordenes.map((orden) => ({
+    ...orden,
+    orderItems: orden.orderItems.filter((oi) => oi.status !== "CANCELLED"),
+  }));
+}
+
+/**
+ * Consulta las recetas (con sus ingredientes y receta padre) SOLO para los
+ * `menuItemId` distintos presentes en las órdenes del período (< 100 items).
+ * Se resuelve aparte de `consultarOrdenesPeriodo` para evitar anidar 8 niveles
+ * de relaciones sobre miles de renglones y rebasar el límite de parámetros de
+ * SQLite.
+ */
+async function consultarRecetasPorItems(
+  prisma: PrismaClient,
+  menuItemIds: string[]
+): Promise<Map<string, RecetaCruda>> {
+  const mapa = new Map<string, RecetaCruda>();
+  const idsUnicos = [...new Set(menuItemIds)];
+  if (idsUnicos.length === 0) return mapa;
+
+  const CHUNK_SIZE = 400;
+  for (let i = 0; i < idsUnicos.length; i += CHUNK_SIZE) {
+    const chunk = idsUnicos.slice(i, i + CHUNK_SIZE);
+    const recetas = await prisma.recipe.findMany({
+      where: { menuItemId: { in: chunk } },
+      select: {
+        menuItemId: true,
+        yieldQuantity: true,
+        recipeItems: {
+          select: {
+            ingredientId: true,
+            quantity: true,
+            ingredient: { select: { cost: true } },
+          },
+        },
+        parentRecipe: {
+          select: {
+            yieldQuantity: true,
+            recipeItems: {
+              select: {
+                ingredientId: true,
+                quantity: true,
+                ingredient: { select: { cost: true } },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    for (const r of recetas) {
+      if (!r.menuItemId) continue;
+      mapa.set(r.menuItemId, {
+        yieldQuantity: r.yieldQuantity,
+        recipeItems: r.recipeItems,
+        parentRecipe: r.parentRecipe,
+      });
+    }
+  }
+
+  return mapa;
 }
 
 async function consultarPagosPeriodo(
@@ -1270,7 +1315,8 @@ interface AgregacionOrdenes {
 }
 
 function agregarOrdenes(
-  ordenes: OrdenConRecetas[],
+  ordenes: OrdenPeriodo[],
+  mapaRecetas: ReadonlyMap<string, RecetaCruda>,
   idsInsumosSinCosto: ReadonlySet<string>
 ): AgregacionOrdenes {
   const mapaCategorias = new Map<ClaveCategoriaReporte, AcumuladoCategoria>();
@@ -1343,7 +1389,7 @@ function agregarOrdenes(
       }
 
       const recetaInfo = resolverCostoReceta(
-        oi.menuItem.recipe,
+        mapaRecetas.get(oi.menuItemId),
         idsInsumosSinCosto
       );
 
@@ -1625,9 +1671,26 @@ export async function consultarDashboardCorte1(
 
   const idsInsumosSinCosto = new Set(insumosSinCosto.map((i) => i.id));
 
+  // Resolver recetas aparte solo para los menuItemId distintos vendidos en
+  // ambos períodos (normalmente < 100 items) y combinarlas en memoria.
+  const menuItemIdsVendidos = new Set<string>();
+  for (const o of ordenesActuales) {
+    for (const oi of o.orderItems) {
+      menuItemIdsVendidos.add(oi.menuItemId);
+    }
+  }
+  for (const o of ordenesAnteriores) {
+    for (const oi of o.orderItems) {
+      menuItemIdsVendidos.add(oi.menuItemId);
+    }
+  }
+  const mapaRecetas = await consultarRecetasPorItems(prisma, [
+    ...menuItemIdsVendidos,
+  ]);
+
   // ── 1) Agregación de órdenes (actual y anterior) ────────────────────────
-  const aggAct = agregarOrdenes(ordenesActuales, idsInsumosSinCosto);
-  const aggAnt = agregarOrdenes(ordenesAnteriores, idsInsumosSinCosto);
+  const aggAct = agregarOrdenes(ordenesActuales, mapaRecetas, idsInsumosSinCosto);
+  const aggAnt = agregarOrdenes(ordenesAnteriores, mapaRecetas, idsInsumosSinCosto);
 
   const ventasActuales = aggAct.ventasTotalesCentavos;
   const numOrdenesActuales = aggAct.numOrdenes;
